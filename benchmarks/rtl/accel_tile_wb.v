@@ -63,8 +63,6 @@ module accel_tile_wb #(
   // Consume unused bus upper bits cleanly (lint hygiene, no behavioral change)
   wire _unused_wb = &{1'b0, wb_adr_i[31:8], wb_dat_i[31:8], wb_sel_i};
 
-  integer il;
-
   generate
     if (ARCH_SEL == 0) begin : g_arch_ser
       wire signed [PROD_BITS-1:0] ser_prod [0:NUM_LANES-1];
@@ -77,6 +75,7 @@ module accel_tile_wb #(
         );
       end
 
+      integer il_s;
       always @(posedge clk) begin
         wb_ack_o <= 1'b0;
         if (rst) begin
@@ -91,17 +90,17 @@ module accel_tile_wb #(
           w_idx       <= 8'd0;
           out_lane    <= 8'd0;
           wb_dat_o    <= 32'd0;
-          for (il = 0; il < NUM_LANES; il = il + 1) begin
-            out_mem[il] <= {ACC_BITS{1'b0}};
+          for (il_s = 0; il_s < NUM_LANES; il_s = il_s + 1) begin
+            out_mem[il_s] <= {ACC_BITS{1'b0}};
           end
         end else begin
           if (busy) begin
             cyc_cnt <= cyc_cnt + 16'd1;
-            for (il = 0; il < NUM_LANES; il = il + 1) begin
+            for (il_s = 0; il_s < NUM_LANES; il_s = il_s + 1) begin
               if (step_idx == 8'd0)
-                out_mem[il] <= {{(ACC_BITS-PROD_BITS){ser_prod[il][PROD_BITS-1]}}, ser_prod[il]};
+                out_mem[il_s] <= {{(ACC_BITS-PROD_BITS){ser_prod[il_s][PROD_BITS-1]}}, ser_prod[il_s]};
               else
-                out_mem[il] <= out_mem[il] + {{(ACC_BITS-PROD_BITS){ser_prod[il][PROD_BITS-1]}}, ser_prod[il]};
+                out_mem[il_s] <= out_mem[il_s] + {{(ACC_BITS-PROD_BITS){ser_prod[il_s][PROD_BITS-1]}}, ser_prod[il_s]};
             end
             if (step_idx == VEC_LEN - 1) begin
               busy        <= 1'b0;
@@ -164,16 +163,17 @@ module accel_tile_wb #(
         end
       end
 
-      integer ik;
+      integer il_c, ik_c;
       always @(*) begin
-        for (il = 0; il < NUM_LANES; il = il + 1) begin
-          par_sum[il] = {ACC_BITS{1'b0}};
-          for (ik = 0; ik < VEC_LEN; ik = ik + 1) begin
-            par_sum[il] = par_sum[il] + {{(ACC_BITS-PROD_BITS){par_prod[il][ik][PROD_BITS-1]}}, par_prod[il][ik]};
+        for (il_c = 0; il_c < NUM_LANES; il_c = il_c + 1) begin
+          par_sum[il_c] = {ACC_BITS{1'b0}};
+          for (ik_c = 0; ik_c < VEC_LEN; ik_c = ik_c + 1) begin
+            par_sum[il_c] = par_sum[il_c] + {{(ACC_BITS-PROD_BITS){par_prod[il_c][ik_c][PROD_BITS-1]}}, par_prod[il_c][ik_c]};
           end
         end
       end
 
+      integer il_p;
       always @(posedge clk) begin
         wb_ack_o <= 1'b0;
         if (rst) begin
@@ -188,14 +188,14 @@ module accel_tile_wb #(
           w_idx       <= 8'd0;
           out_lane    <= 8'd0;
           wb_dat_o    <= 32'd0;
-          for (il = 0; il < NUM_LANES; il = il + 1) begin
-            out_mem[il] <= {ACC_BITS{1'b0}};
+          for (il_p = 0; il_p < NUM_LANES; il_p = il_p + 1) begin
+            out_mem[il_p] <= {ACC_BITS{1'b0}};
           end
         end else begin
           if (busy) begin
             cyc_cnt <= cyc_cnt + 16'd1;
-            for (il = 0; il < NUM_LANES; il = il + 1) begin
-              out_mem[il] <= par_sum[il];
+            for (il_p = 0; il_p < NUM_LANES; il_p = il_p + 1) begin
+              out_mem[il_p] <= par_sum[il_p];
             end
             busy        <= 1'b0;
             done        <= 1'b1;
@@ -254,16 +254,17 @@ module accel_tile_wb #(
         end
       end
 
-      integer ik;
+      integer il_pc, ik_pc;
       always @(*) begin
-        for (il = 0; il < NUM_LANES; il = il + 1) begin
-          pipe_sum[il] = {ACC_BITS{1'b0}};
-          for (ik = 0; ik < VEC_LEN; ik = ik + 1) begin
-            pipe_sum[il] = pipe_sum[il] + {{(ACC_BITS-PROD_BITS){pipe_prod[il][ik][PROD_BITS-1]}}, pipe_prod[il][ik]};
+        for (il_pc = 0; il_pc < NUM_LANES; il_pc = il_pc + 1) begin
+          pipe_sum[il_pc] = {ACC_BITS{1'b0}};
+          for (ik_pc = 0; ik_pc < VEC_LEN; ik_pc = ik_pc + 1) begin
+            pipe_sum[il_pc] = pipe_sum[il_pc] + {{(ACC_BITS-PROD_BITS){pipe_prod[il_pc][ik_pc][PROD_BITS-1]}}, pipe_prod[il_pc][ik_pc]};
           end
         end
       end
 
+      integer il_ps, ik_ps;
       always @(posedge clk) begin
         wb_ack_o <= 1'b0;
         if (rst) begin
@@ -278,22 +279,22 @@ module accel_tile_wb #(
           w_idx       <= 8'd0;
           out_lane    <= 8'd0;
           wb_dat_o    <= 32'd0;
-          for (il = 0; il < NUM_LANES; il = il + 1) begin
-            out_mem[il] <= {ACC_BITS{1'b0}};
+          for (il_ps = 0; il_ps < NUM_LANES; il_ps = il_ps + 1) begin
+            out_mem[il_ps] <= {ACC_BITS{1'b0}};
           end
         end else begin
           if (busy) begin
             cyc_cnt <= cyc_cnt + 16'd1;
             if (!pipe_valid) begin
-              for (il = 0; il < NUM_LANES; il = il + 1) begin
-                for (ik = 0; ik < VEC_LEN; ik = ik + 1) begin
-                  pipe_prod[il][ik] <= par_prod[il][ik];
+              for (il_ps = 0; il_ps < NUM_LANES; il_ps = il_ps + 1) begin
+                for (ik_ps = 0; ik_ps < VEC_LEN; ik_ps = ik_ps + 1) begin
+                  pipe_prod[il_ps][ik_ps] <= par_prod[il_ps][ik_ps];
                 end
               end
               pipe_valid <= 1'b1;
             end else begin
-              for (il = 0; il < NUM_LANES; il = il + 1) begin
-                out_mem[il] <= pipe_sum[il];
+              for (il_ps = 0; il_ps < NUM_LANES; il_ps = il_ps + 1) begin
+                out_mem[il_ps] <= pipe_sum[il_ps];
               end
               pipe_valid  <= 1'b0;
               busy        <= 1'b0;
