@@ -1,0 +1,157 @@
+"""Phase-3 OpenLane 2 config generator with deterministic macro-floorplan guardrails.
+
+Generates standalone OpenLane 2 `config.json` files for `accel_tile_wb`, optionally
+binding read-only OpenRAM macros from `benchmarks/macros/sky130_sram_manifest.json`
+and checking `policies.guardrails.check_macro_floorplan()` BEFORE any PnR runs.
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import math
+import os
+from pathlib import Path
+from typing import Any
+
+from policies.guardrails import check_macro_floorplan
+
+DEFAULT_MANIFEST = Path(__file__).resolve().parents[1] / "benchmarks" / "macros" / "sky130_sram_manifest.json"
+DEFAULT_PDK_ROOT = Path.home() / ".volare/volare/sky130/versions/0fe599b2afb6708d281543108caf8310912f54af"
+
+
+def load_macro_manifest(manifest_path: Path = DEFAULT_MANIFEST) -> dict[str, Any]:
+    return json.loads(manifest_path.read_text(encoding="utf-8"))
+
+
+def build_openlane_config(
+    *,
+    repo_root: Path,
+    precision: int = 4,
+    lanes: int = 8,
+    vec_len: int = 16,
+    arch: int = 1,
+    clock_period_ns: float = 15.0,
+    fp_core_util: int = 45,
+    macro_name: str | None = None,
+    macro_count: int = 0,
+    min_channel_um: float = 30.0,
+    max_macro_utilization: float = 0.65,
+    required_min_channel_um: float = 20.0,
+    pdk_root: Path | None = None,
+    pdk: str = "sky130A",
+    manifest_path: Path = DEFAULT_MANIFEST,
+) -> tuple[dict[str, Any], dict[str, Any]]:
+    """Build an OpenLane 2 config dict and its macro-floorplan guardrail report."""
+    root = repo_root.resolve()
+    rtl_files = [
+        str(root / "benchmarks" / "rtl" / "accel_mac_unit.v"),
+        str(root / "benchmarks" / "rtl" / "accel_tile_wb.v"),
+    ]
+    cfg: dict[str, Any] = {
+        "DESIGN_NAME": "accel_tile_wb",
+        "VERILOG_FILES": rtl_files,
+        "SYNTH_PARAMETERS": [
+            f"PRECISION_BITS={precision}",
+            f"NUM_LANES={lanes}",
+            f"VEC_LEN={vec_len}",
+            f"ARCH_SEL={arch}",
+        ],
+        "CLOCK_PORT": "clk",
+        "CLOCK_PERIOD": float(clock_period_ns),
+        "FP_CORE_UTIL": int(fp_core_util),
+        "RUN_MAGIC_DRC": True,
+        "RUN_KLAYOUT_DRC": True,
+        "RUN_LVS": True,
+        "ERROR_ON_MAGIC_DRC": True,
+        "ERROR_ON_LVS_ERROR": True,
+    }
+
+    guardrail_dict: dict[str, Any] = {"passed": True, "block_count": 0, "warn_count": 0, "violations": []}
+    if macro_name and macro_count > 0:
+        manifest = load_macro_manifest(manifest_path)
+        if macro_name not in manifest["macros"]:
+            raise ValueError(f"Unknown macro '{macro_name}'. Available: {sorted(manifest['macros'])}")
+        meta = manifest["macros"][macro_name]
+        pdk_base = (pdk_root or Path(os.environ.get("PDK_ROOT", DEFAULT_PDK_ROOT))) / pdk
+
+        w_um = float(meta["width_um"])
+        h_um = float(meta["height_um"])
+        total_macro_area = float(meta["area_um2"]) * macro_count
+
+        # Conservative die estimate guaranteeing room for std-cell ring + channels
+        die_w = math.ceil(macro_count * w_um + (macro_count + 1) * min_channel_um + 160.0)
+        die_h = math.ceil(h_um + 2.0 * min_channel_um + 220.0)
+        die_area = float(die_w * die_h)
+
+        fp_report = check_macro_floorplan(
+            die_area_um2=die_area,
+            total_macro_area_um2=total_macro_area,
+            min_channel_um=min_channel_um,
+            macro_count=macro_count,
+            max_macro_utilization=max_macro_utilization,
+            required_min_channel_um=required_min_channel_um,
+        )
+        guardrail_dict = fp_report.to_dict()
+
+        cfg["FP_SIZING"] = "absolute"
+        cfg["DIE_AREA"] = [0, 0, die_w, die_h]
+        cfg["MACROS"] = {
+            macro_name: {
+                "instances": {
+                    f"u_sram_{i}": {
+                        "location": [round(80.0 + i * (w_um + min_channel_um), 2), 110.0],
+                        "orientation": "N",
+                    }
+                    for i in range(macro_count)
+                },
+                "gds": [str(pdk_base / meta["gds"])],
+                "lef": [str(pdk_base / meta["lef"])],
+                "nl": [str(pdk_base / meta["verilog"])],
+                "lib": {"nom_tt_025C_1v80": [str(pdk_base / meta["lib"])]},
+            }
+        }
+
+    return cfg, guardrail_dict
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(description="Generate gated OpenLane 2 config.json for accel_tile_wb.")
+    parser.add_argument("--out", required=True, help="Output config.json path")
+    parser.add_argument("--repo-root", default=str(Path(__file__).resolve().parents[1]))
+    parser.add_argument("--precision", type=int, choices=(1, 4, 8), default=4)
+    parser.add_argument("--lanes", type=int, default=8)
+    parser.add_argument("--vec-len", type=int, default=16)
+    parser.add_argument("--arch", type=int, choices=(0, 1, 2), default=1)
+    parser.add_argument("--clock-period", type=float, default=15.0)
+    parser.add_argument("--fp-core-util", type=int, default=45)
+    parser.add_argument("--macro", default=None, help="Optional OpenRAM macro name from sky130_sram_manifest.json")
+    parser.add_argument("--macro-count", type=int, default=0)
+    parser.add_argument("--min-channel-um", type=float, default=30.0)
+    args = parser.parse_args(argv)
+
+    cfg, report = build_openlane_config(
+        repo_root=Path(args.repo_root),
+        precision=args.precision,
+        lanes=args.lanes,
+        vec_len=args.vec_len,
+        arch=args.arch,
+        clock_period_ns=args.clock_period,
+        fp_core_util=args.fp_core_util,
+        macro_name=args.macro,
+        macro_count=args.macro_count,
+        min_channel_um=args.min_channel_um,
+    )
+    if not report["passed"]:
+        print(json.dumps({"ok": False, "guardrail": report}, indent=2))
+        return 2
+
+    out_path = Path(args.out)
+    out_path.parent.mkdir(parents=True, exist_ok=True)
+    out_path.write_text(json.dumps(cfg, indent=2) + "\n", encoding="utf-8")
+    print(json.dumps({"ok": True, "config_path": str(out_path), "guardrail": report}, indent=2))
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

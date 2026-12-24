@@ -1,0 +1,59 @@
+{
+  "pdk": "sky130A",
+  "library": "sky130_sram_macros",
+  "source": "parsed verbatim from LEF SIZE headers under $PDK_ROOT/sky130A/libs.ref/sky130_sram_macros/lef/",
+  "macros": {
+    "sky130_sram_1kbyte_1rw1r_32x256_8": {
+      "capacity_bytes": 1024,
+      "width_bits": 32,
+      "depth_words": 256,
+      "ports": "1rw1r",
+      "width_um": 479.78,
+      "height_um": 397.5,
+      "area_um2": 190712.55,
+      "lef": "libs.ref/sky130_sram_macros/lef/sky130_sram_1kbyte_1rw1r_32x256_8.lef",
+      "lib": "libs.ref/sky130_sram_macros/lib/sky130_sram_1kbyte_1rw1r_32x256_8_TT_1p8V_25C.lib",
+      "gds": "libs.ref/sky130_sram_macros/gds/sky130_sram_1kbyte_1rw1r_32x256_8.gds",
+      "verilog": "libs.ref/sky130_sram_macros/verilog/sky130_sram_1kbyte_1rw1r_32x256_8.v"
+    },
+    "sky130_sram_1kbyte_1rw1r_8x1024_8": {
+      "capacity_bytes": 1024,
+      "width_bits": 8,
+      "depth_words": 1024,
+      "ports": "1rw1r",
+      "width_um": 455.3,
+      "height_um": 446.46,
+      "area_um2": 203273.24,
+      "lef": "libs.ref/sky130_sram_macros/lef/sky130_sram_1kbyte_1rw1r_8x1024_8.lef",
+      "lib": "libs.ref/sky130_sram_macros/lib/sky130_sram_1kbyte_1rw1r_8x1024_8_TT_1p8V_25C.lib",
+      "gds": "libs.ref/sky130_sram_macros/gds/sky130_sram_1kbyte_1rw1r_8x1024_8.gds",
+      "verilog": "libs.ref/sky130_sram_macros/verilog/sky130_sram_1kbyte_1rw1r_8x1024_8.v"
+    },
+    "sky130_sram_2kbyte_1rw1r_32x512_8": {
+      "capacity_bytes": 2048,
+      "width_bits": 32,
+      "depth_words": 512,
+      "ports": "1rw1r",
+      "width_um": 683.1,
+      "height_um": 416.54,
+      "area_um2": 284538.47,
+      "lef": "libs.ref/sky130_sram_macros/lef/sky130_sram_2kbyte_1rw1r_32x512_8.lef",
+      "lib": "libs.ref/sky130_sram_macros/lib/sky130_sram_2kbyte_1rw1r_32x512_8_TT_1p8V_25C.lib",
+      "gds": "libs.ref/sky130_sram_macros/gds/sky130_sram_2kbyte_1rw1r_32x512_8.gds",
+      "verilog": "libs.ref/sky130_sram_macros/verilog/sky130_sram_2kbyte_1rw1r_32x512_8.v"
+    },
+    "sram_1rw1r_32_256_8_sky130": {
+      "capacity_bytes": 1024,
+      "width_bits": 32,
+      "depth_words": 256,
+      "ports": "1rw1r",
+      "width_um": 376.48,
+      "height_um": 446.235,
+      "area_um2": 167998.55,
+      "lef": "libs.ref/sky130_sram_macros/lef/sram_1rw1r_32_256_8_sky130.lef",
+      "lib": "libs.ref/sky130_sram_macros/lib/sram_1rw1r_32_256_8_sky130_TT_1p8V_25C.lib",
+      "gds": "libs.ref/sky130_sram_macros/gds/sram_1rw1r_32_256_8_sky130.gds",
+      "verilog": "libs.ref/sky130_sram_macros/verilog/sram_1rw1r_32_256_8_sky130.v"
+    }
+  }
+}

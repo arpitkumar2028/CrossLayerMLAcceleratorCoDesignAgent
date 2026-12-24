@@ -1,0 +1,35 @@
+"""Unit tests for Phase-3 OpenLane 2 config generator and macro guardrails."""
+
+from pathlib import Path
+
+from tools.gen_openlane_cfg import build_openlane_config
+
+
+def test_openlane_config_keeps_signoff_checks_enabled():
+    cfg, report = build_openlane_config(repo_root=Path("."), precision=1, lanes=8, vec_len=16, arch=1)
+    assert report["passed"] is True
+    assert cfg["DESIGN_NAME"] == "accel_tile_wb"
+    assert cfg["RUN_MAGIC_DRC"] is True
+    assert cfg["RUN_KLAYOUT_DRC"] is True
+    assert cfg["RUN_LVS"] is True
+
+
+def test_openlane_config_macro_channel_guardrail():
+    cfg_ok, rep_ok = build_openlane_config(
+        repo_root=Path("."),
+        macro_name="sky130_sram_1kbyte_1rw1r_32x256_8",
+        macro_count=2,
+        min_channel_um=30.0,
+    )
+    assert rep_ok["passed"] is True
+    assert "MACROS" in cfg_ok
+    assert len(cfg_ok["MACROS"]["sky130_sram_1kbyte_1rw1r_32x256_8"]["instances"]) == 2
+
+    _, rep_bad = build_openlane_config(
+        repo_root=Path("."),
+        macro_name="sky130_sram_1kbyte_1rw1r_32x256_8",
+        macro_count=2,
+        min_channel_um=5.0,
+    )
+    assert rep_bad["passed"] is False
+    assert any(v["rule_id"] == "MACRO_CHANNEL_TOO_NARROW" for v in rep_bad["violations"])

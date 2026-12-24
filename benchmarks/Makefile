@@ -76,13 +76,25 @@ synth:
 		tee -o $(RUN_DIR)/yosys_stat.log stat -liberty $(LIBERTY)" > $(RUN_DIR)/yosys_stdout.log 2>&1
 	@cat $(RUN_DIR)/yosys_stat.log
 
+MACRO         ?=
+MACRO_COUNT   ?= 0
+MIN_CHANNEL   ?= 30
+
 pnr:
 	@mkdir -p $(RUN_DIR)
+	PYTHONPATH=.. $(PYTHON) -m tools.gen_openlane_cfg \
+		--repo-root .. \
+		--out $(RUN_DIR)/config.json \
+		--precision $(PRECISION) \
+		--lanes $(LANES) \
+		--vec-len $(VEC_LEN) \
+		--arch $(ARCH) \
+		--clock-period $(CLOCK_PERIOD) \
+		$(if $(MACRO),--macro $(MACRO) --macro-count $(MACRO_COUNT) --min-channel-um $(MIN_CHANNEL),)
 	@if ! docker info >/dev/null 2>&1; then \
-		echo "[ERROR] Docker Desktop is not running. Start Docker Desktop before running Stage-2 OpenLane 2 PnR."; \
+		echo "[ERROR] Docker Desktop is not running. Config staged at $(RUN_DIR)/config.json; start Docker Desktop to launch PnR."; \
 		exit 3; \
 	fi
-	$(PYTHON) -c "import json, pathlib; out = pathlib.Path('$(RUN_DIR)').resolve(); cfg = {'DESIGN_NAME': 'accel_tile_wb', 'VERILOG_FILES': [str(pathlib.Path('rtl/accel_mac_unit.v').resolve()), str(pathlib.Path('rtl/accel_tile_wb.v').resolve())], 'SYNTH_PARAMETERS': ['PRECISION_BITS=$(PRECISION)', 'NUM_LANES=$(LANES)', 'VEC_LEN=$(VEC_LEN)', 'ARCH_SEL=$(ARCH)'], 'CLOCK_PORT': 'clk', 'CLOCK_PERIOD': float('$(CLOCK_PERIOD)'), 'FP_CORE_UTIL': 45}; (out / 'config.json').write_text(json.dumps(cfg, indent=2) + '\n')"
 	$(OPENLANE) --dockerized --pdk-root $(PDK_ROOT) --pdk $(PDK) \
 		--run-tag p$(PRECISION)_l$(LANES)_v$(VEC_LEN)_a$(ARCH) \
 		$(RUN_DIR)/config.json
