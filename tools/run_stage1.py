@@ -21,6 +21,9 @@ def run_stage1_impl(
     baseline_config_path: Path | None = None,
     status_override: str | None = None,
     reason: str | None = None,
+    git_branch: str | None = None,
+    git_commit: str | None = None,
+    git_diff_hash: str | None = None,
 ) -> dict:
     cfg_path = baseline_config_path or (repo_root / "benchmarks" / "baseline" / "config.json")
     config = json.loads(cfg_path.read_text(encoding="utf-8"))
@@ -95,6 +98,9 @@ def run_stage1_impl(
         proxy_metrics=proxy_metrics,
         metric_deltas=metric_deltas,
         wall_time_s=total_wall,
+        git_branch=git_branch,
+        git_commit=git_commit,
+        git_diff_hash=git_diff_hash,
         status=status,
         reason=final_reason,
         log_dir=str(run_dir),
