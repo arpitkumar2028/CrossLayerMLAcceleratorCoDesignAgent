@@ -90,9 +90,21 @@ def _save_pareto_plot(pairs: list[dict[str, Any]], out_path: Path) -> None:
 
     # Left: Proxy vs Signoff Instance Area
     ax0 = axes[0]
+    x_max_0 = max(p["proxy_area_um2"] for p in pairs)
     for p in pairs:
         ax0.scatter(p["proxy_area_um2"], p["signoff_area_um2"], s=90)
-        ax0.annotate(p["impl_name"], (p["proxy_area_um2"], p["signoff_area_um2"]), xytext=(6, 4), textcoords="offset points")
+        is_right = p["proxy_area_um2"] >= x_max_0 * 0.99
+        ha = "right" if is_right else ("left" if p["impl_name"] != "addertree" else "center")
+        dx, dy = (-8, -12) if is_right else ((0, 10) if p["impl_name"] == "addertree" else (8, -4))
+        ax0.annotate(
+            p["impl_name"],
+            (p["proxy_area_um2"], p["signoff_area_um2"]),
+            xytext=(dx, dy),
+            textcoords="offset points",
+            ha=ha,
+            fontsize=9,
+        )
+    ax0.margins(x=0.14, y=0.14)
     ax0.set_xlabel("Stage-1 Yosys Area (um^2)")
     ax0.set_ylabel("Stage-2 OpenLane 2 Instance Area (um^2)")
     ax0.set_title("Proxy vs Signoff Area Calibration")
@@ -100,6 +112,7 @@ def _save_pareto_plot(pairs: list[dict[str, Any]], out_path: Path) -> None:
 
     # Right: Post-PnR Area vs Power (color = WNS)
     ax1 = axes[1]
+    x_max_1 = max(p["signoff_area_um2"] for p in pairs)
     sc = ax1.scatter(
         [p["signoff_area_um2"] for p in pairs],
         [p["total_power_mw"] for p in pairs],
@@ -108,13 +121,16 @@ def _save_pareto_plot(pairs: list[dict[str, Any]], out_path: Path) -> None:
         cmap="viridis",
     )
     for p in pairs:
+        is_right = p["signoff_area_um2"] >= x_max_1 * 0.99
         ax1.annotate(
             f"{p['impl_name']} (WNS {p['wns_ns']:+.2f}ns)",
             (p["signoff_area_um2"], p["total_power_mw"]),
-            xytext=(6, 4),
+            xytext=(-8 if is_right else 8, 6),
             textcoords="offset points",
+            ha="right" if is_right else "left",
             fontsize=8,
         )
+    ax1.margins(x=0.16, y=0.16)
     fig.colorbar(sc, ax=ax1, label="Setup WNS (ns)")
     ax1.set_xlabel("Post-PnR Instance Area (um^2)")
     ax1.set_ylabel("Total Power (mW)")
