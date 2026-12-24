@@ -117,8 +117,12 @@ def run_stage(
 
     metrics: dict[str, Any] = {}
     try:
-        if stage == "sim" and report_path is not None:
-            metrics.update(parsers.parse_cocotb_xml(report_path))
+        if stage == "sim":
+            if report_path is not None and str(report_path).endswith(".xml"):
+                metrics.update(parsers.parse_cocotb_xml(report_path))
+            else:
+                src = Path(report_path).read_text(encoding="utf-8", errors="replace") if report_path else combined_log
+                metrics.update(parsers.parse_iverilog_tb(src))
         elif stage == "synth":
             src = Path(report_path).read_text(encoding="utf-8", errors="replace") if report_path else combined_log
             metrics.update(parsers.parse_yosys_stat(src))

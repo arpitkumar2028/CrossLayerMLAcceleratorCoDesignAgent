@@ -18,7 +18,10 @@ class ParseError(ValueError):
 
 
 _YOSYS_CELLS_RE = re.compile(r"Number of cells:\s+(\d+)")
-_YOSYS_AREA_RE = re.compile(r"Chip area for module\s+'[^']+':\s+([0-9]+(?:\.[0-9]+)?)")
+_YOSYS_AREA_RE = re.compile(r"Chip area for (?:top )?module\s+'[^']+':\s+([0-9]+(?:\.[0-9]+)?)")
+_IVERILOG_TOTAL_RE = re.compile(r"(\d+)\s+checks\s+total,\s*(\d+)\s+errors\s+total")
+_IVERILOG_PASS_RE = re.compile(r"^PASS\s*\(IMPL=(\d+)\):", re.MULTILINE)
+_IVERILOG_FAIL_RE = re.compile(r"^FAIL\s*\(IMPL=(\d+)\):\s*(\d+)\s+errors", re.MULTILINE)
 _YOSYS_FF_RE = re.compile(r"sky130_fd_sc_hd__df\w+\s+(\d+)")
 
 _WNS_RE = re.compile(r"\bwns\s+(?:max\s+)?(-?[0-9]+(?:\.[0-9]+)?)", re.IGNORECASE)
@@ -59,6 +62,29 @@ def parse_cocotb_xml(report_path: Path | str) -> dict[str, Any]:
         "tests_error": errors,
         "tests_skipped": skipped,
         "sim_passed": (failures == 0 and errors == 0 and total > skipped),
+    }
+
+
+def parse_iverilog_tb(log_text: str) -> dict[str, Any]:
+    """Parse baseline Verilog testbench summary (`PASS/FAIL (IMPL=...)`) strictly."""
+    pass_match = _IVERILOG_PASS_RE.search(log_text)
+    fail_match = _IVERILOG_FAIL_RE.search(log_text)
+    if not pass_match and not fail_match:
+        raise ParseError("Missing 'PASS (IMPL=...)' or 'FAIL (IMPL=...)' line in simulation log.")
+
+    total_match = _IVERILOG_TOTAL_RE.findall(log_text)
+    if not total_match:
+        raise ParseError("Missing '<N> checks total, <M> errors total' line in simulation log.")
+
+    checks, errors = (int(x) for x in total_match[-1])
+    impl = int(pass_match.group(1) if pass_match else fail_match.group(1))
+    sim_passed = pass_match is not None and errors == 0 and checks > 0
+    return {
+        "impl": impl,
+        "tests_total": checks,
+        "tests_passed": max(checks - errors, 0),
+        "tests_failed": errors,
+        "sim_passed": sim_passed,
     }
 
 

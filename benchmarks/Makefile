@@ -1,28 +1,42 @@
-# Cross-Layer ML-Accelerator Co-Design Agent — Benchmark Makefile Hooks
-# Phase-1 placeholders wired to environment variables from .env.
-# Do NOT mutate PDK files or relax testbench/SDC constraints.
+# Cross-Layer ML-Accelerator Co-Design Agent — Benchmark Makefile
+# References BASELINE_REPO (~/synapse-v) strictly READ-ONLY; all outputs go under RUN_DIR.
 
 SHELL := /usr/bin/env bash
 .DEFAULT_GOAL := help
 
-CONFIG       ?= benchmarks/baseline/config.json
-RUN_DIR      ?= runs/baseline
-SIMULATOR    ?= iverilog
-PDK_ROOT     ?= $(HOME)/.volare/volare/sky130/versions/0fe599b2afb6708d281543108caf8310912f54af
-PDK          ?= sky130A
-STD_CELL_LIB ?= sky130_fd_sc_hd
+BASELINE_REPO ?= $(HOME)/synapse-v
+PDK_ROOT      ?= $(HOME)/.volare/volare/sky130/versions/0fe599b2afb6708d281543108caf8310912f54af
+PDK           ?= sky130A
+STD_CELL_LIB  ?= sky130_fd_sc_hd
+LIBERTY       ?= $(PDK_ROOT)/$(PDK)/libs.ref/$(STD_CELL_LIB)/lib/$(STD_CELL_LIB)__tt_025C_1v80.lib
+
+# IMPL: 0 = neuron_naive, 1 = neuron_addertree, 2 = neuron_tlg
+IMPL          ?= 2
+RUN_DIR       ?= runs/impl_$(IMPL)
+SIMULATOR     ?= iverilog
+YOSYS         ?= yosys
+
+TILE_RTL := \
+	$(BASELINE_REPO)/rtl/tile/bnn_tile_wb.v \
+	$(BASELINE_REPO)/rtl/tile/bnn_tile_core.v \
+	$(BASELINE_REPO)/rtl/tile/bnn_const.v \
+	$(BASELINE_REPO)/rtl/neuron/neuron_naive.v \
+	$(BASELINE_REPO)/rtl/neuron/neuron_addertree.v \
+	$(BASELINE_REPO)/rtl/neuron/neuron_tlg.v
+
+SIM_RTL := $(TILE_RTL) $(BASELINE_REPO)/rtl/tile/bnn_tile_hc.v
 
 .PHONY: help init-db test sim synth sta pnr sweep
 
 help:
 	@echo "Targets:"
 	@echo "  init-db   Initialize memory/runs.db from memory/schema.sql"
-	@echo "  test      Run pytest unit tests for guardrails, parsers, DB, git_tx"
-	@echo "  sim       [Hook] Stage-1 Cocotb/simulator bit-exactness check"
-	@echo "  synth     [Hook] Stage-1 Yosys synthesis stats"
-	@echo "  sta       [Hook] Stage-2 OpenSTA / OpenROAD timing & power report"
-	@echo "  pnr       [Hook] Stage-2 OpenLane 2 PnR + DRC signoff"
-	@echo "  sweep     [Hook] Multi-config proxy sweep (Phase 2)"
+	@echo "  test      Run pytest unit tests"
+	@echo "  sim       Stage-1 bit-exactness check on bnn_tile_wb + bnn_tile_hc (IMPL=0|1|2)"
+	@echo "  synth     Stage-1 Yosys synthesis stats against sky130_fd_sc_hd (IMPL=0|1|2)"
+	@echo "  sta       [Phase-2 Hook] OpenSTA timing & power report"
+	@echo "  pnr       [Phase-2 Hook] OpenLane 2 PnR + DRC signoff"
+	@echo "  sweep     [Phase-2 Hook] Multi-config Pareto sweep"
 
 init-db:
 	python3 -m memory.db init
@@ -32,24 +46,30 @@ test:
 
 sim:
 	@mkdir -p $(RUN_DIR)
-	@echo "[HOOK] sim not wired to baseline RTL yet. CONFIG=$(CONFIG) SIMULATOR=$(SIMULATOR) RUN_DIR=$(RUN_DIR)"
-	@echo "Wire your Cocotb Makefile or iverilog/verilator command here in Day 6."
-	@exit 2
+	@ln -sfn $(BASELINE_REPO)/data $(RUN_DIR)/data
+	$(SIMULATOR) -g2012 -DIMPL_SEL=$(IMPL) -o $(RUN_DIR)/tile.vvp $(BASELINE_REPO)/tb/tb_tile.v $(SIM_RTL)
+	cd $(RUN_DIR) && vvp tile.vvp | tee sim_tb.log
 
 synth:
 	@mkdir -p $(RUN_DIR)
-	@echo "[HOOK] synth not wired to baseline RTL yet. CONFIG=$(CONFIG) PDK=$(PDK) LIB=$(STD_CELL_LIB) RUN_DIR=$(RUN_DIR)"
-	@echo "Wire Yosys synthesis script here (OSS CAD Suite or OpenLane 2 container) in Day 6."
-	@exit 2
+	$(YOSYS) -p "\
+		read_verilog $(TILE_RTL); \
+		chparam -set IMPL $(IMPL) bnn_tile_wb; \
+		synth -top bnn_tile_wb; \
+		dfflibmap -liberty $(LIBERTY); \
+		abc -liberty $(LIBERTY); \
+		clean; \
+		tee -o $(RUN_DIR)/yosys_stat.log stat -liberty $(LIBERTY)" > $(RUN_DIR)/yosys_stdout.log 2>&1
+	@cat $(RUN_DIR)/yosys_stat.log
 
 sta:
 	@mkdir -p $(RUN_DIR)
-	@echo "[HOOK] sta not wired to signoff netlist/SDC yet. CONFIG=$(CONFIG) RUN_DIR=$(RUN_DIR)"
+	@echo "[HOOK] sta not wired to signoff netlist/SDC yet. RUN_DIR=$(RUN_DIR)"
 	@exit 2
 
 pnr:
 	@mkdir -p $(RUN_DIR)
-	@echo "[HOOK] pnr intentionally disabled in Phase 1. Wire OpenLane 2 config.json here in Phase 2."
+	@echo "[HOOK] pnr intentionally deferred to Phase 2 (OpenLane 2 --dockerized). RUN_DIR=$(RUN_DIR)"
 	@exit 2
 
 sweep:

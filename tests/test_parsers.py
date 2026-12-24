@@ -38,6 +38,34 @@ def test_parse_sta_power_drc_fixtures():
     assert drc == {"drc_count": 0}
 
 
+def test_parse_yosys_top_module_and_iverilog_tb():
+    yosys_top = """   Number of cells:                100
+     sky130_fd_sc_hd__dfxtp_1       16
+   Chip area for top module '\\bnn_tile_wb': 98324.300800
+"""
+    parsed = parsers.parse_yosys_stat(yosys_top)
+    assert parsed["cell_count"] == 100
+    assert parsed["ff_count"] == 16
+    assert parsed["area_um2"] == pytest.approx(98324.3008)
+
+    tb_pass = """Test 1 (hard-coded tile): 256 checks, 0 errors
+Test 2 (Wishbone tile): 512 checks total, 0 errors total
+PASS (IMPL=2): both tiles match the golden model
+"""
+    sim = parsers.parse_iverilog_tb(tb_pass)
+    assert sim == {"impl": 2, "tests_total": 512, "tests_passed": 512, "tests_failed": 0, "sim_passed": True}
+
+    tb_fail = """Test 2 (Wishbone tile): 512 checks total, 3 errors total
+FAIL (IMPL=0): 3 errors
+"""
+    sim_fail = parsers.parse_iverilog_tb(tb_fail)
+    assert sim_fail["sim_passed"] is False
+    assert sim_fail["tests_failed"] == 3
+
+    with pytest.raises(parsers.ParseError):
+        parsers.parse_iverilog_tb("incomplete sim output")
+
+
 def test_missing_metrics_raise_parse_error():
     with pytest.raises(parsers.ParseError):
         parsers.parse_yosys_stat("no stats here")

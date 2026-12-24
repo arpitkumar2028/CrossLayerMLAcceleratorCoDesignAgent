@@ -28,7 +28,7 @@
   },
   "constraints": {
     "clock_name": "clk",
-    "clock_period_ns": 20.0,
+    "clock_period_ns": 15.0,
     "max_macro_utilization": 0.65,
     "min_macro_channel_um": 20.0,
     "sdc_immutable": true
