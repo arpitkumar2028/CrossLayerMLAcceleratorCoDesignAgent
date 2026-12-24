@@ -17,16 +17,21 @@ def test_openlane_config_keeps_signoff_checks_enabled():
 def test_openlane_config_macro_channel_guardrail():
     cfg_ok, rep_ok = build_openlane_config(
         repo_root=Path("."),
+        design="accel_sram_bank_wb",
         macro_name="sky130_sram_1kbyte_1rw1r_32x256_8",
         macro_count=2,
         min_channel_um=30.0,
     )
     assert rep_ok["passed"] is True
+    assert cfg_ok["DESIGN_NAME"] == "accel_sram_bank_wb"
     assert "MACROS" in cfg_ok
+    assert "PDN_MACRO_CONNECTIONS" in cfg_ok
     assert len(cfg_ok["MACROS"]["sky130_sram_1kbyte_1rw1r_32x256_8"]["instances"]) == 2
+    assert len(cfg_ok["PDN_MACRO_CONNECTIONS"]) == 2
 
     _, rep_bad = build_openlane_config(
         repo_root=Path("."),
+        design="accel_sram_bank_wb",
         macro_name="sky130_sram_1kbyte_1rw1r_32x256_8",
         macro_count=2,
         min_channel_um=5.0,

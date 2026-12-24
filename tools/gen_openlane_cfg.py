@@ -1,8 +1,10 @@
 """Phase-3 OpenLane 2 config generator with deterministic macro-floorplan guardrails.
 
-Generates standalone OpenLane 2 `config.json` files for `accel_tile_wb`, optionally
-binding read-only OpenRAM macros from `benchmarks/macros/sky130_sram_manifest.json`
-and checking `policies.guardrails.check_macro_floorplan()` BEFORE any PnR runs.
+Generates standalone OpenLane 2 `config.json` files for:
+- `accel_tile_wb` (parameterized compute tile)
+- `accel_sram_bank_wb` (Wishbone B4 wrapper instantiating real `sky130_sram_1kbyte_1rw1r_32x256_8` macros)
+
+Checks `policies.guardrails.check_macro_floorplan()` BEFORE emitting any macro config.
 """
 
 from __future__ import annotations
@@ -24,9 +26,14 @@ def load_macro_manifest(manifest_path: Path = DEFAULT_MANIFEST) -> dict[str, Any
     return json.loads(manifest_path.read_text(encoding="utf-8"))
 
 
+def _macro_instance_name(index: int) -> str:
+    return f"g_bank[{index}].g_b{index}.u_sram_{index}"
+
+
 def build_openlane_config(
     *,
     repo_root: Path,
+    design: str = "accel_tile_wb",
     precision: int = 4,
     lanes: int = 8,
     vec_len: int = 16,
@@ -43,20 +50,33 @@ def build_openlane_config(
     manifest_path: Path = DEFAULT_MANIFEST,
 ) -> tuple[dict[str, Any], dict[str, Any]]:
     """Build an OpenLane 2 config dict and its macro-floorplan guardrail report."""
+    if design not in ("accel_tile_wb", "accel_sram_bank_wb"):
+        raise ValueError(f"Unsupported design '{design}'")
+
     root = repo_root.resolve()
-    rtl_files = [
-        str(root / "benchmarks" / "rtl" / "accel_mac_unit.v"),
-        str(root / "benchmarks" / "rtl" / "accel_tile_wb.v"),
-    ]
-    cfg: dict[str, Any] = {
-        "DESIGN_NAME": "accel_tile_wb",
-        "VERILOG_FILES": rtl_files,
-        "SYNTH_PARAMETERS": [
+    if design == "accel_sram_bank_wb":
+        rtl_files = [str(root / "benchmarks" / "rtl" / "accel_sram_bank_wb.v")]
+        banks = max(1, macro_count) if macro_count else 2
+        if not macro_name:
+            macro_name = "sky130_sram_1kbyte_1rw1r_32x256_8"
+            macro_count = banks
+        synth_params = [f"SRAM_BANKS={banks}"]
+    else:
+        rtl_files = [
+            str(root / "benchmarks" / "rtl" / "accel_mac_unit.v"),
+            str(root / "benchmarks" / "rtl" / "accel_tile_wb.v"),
+        ]
+        synth_params = [
             f"PRECISION_BITS={precision}",
             f"NUM_LANES={lanes}",
             f"VEC_LEN={vec_len}",
             f"ARCH_SEL={arch}",
-        ],
+        ]
+
+    cfg: dict[str, Any] = {
+        "DESIGN_NAME": design,
+        "VERILOG_FILES": rtl_files,
+        "SYNTH_PARAMETERS": synth_params,
         "CLOCK_PORT": "clk",
         "CLOCK_PERIOD": float(clock_period_ns),
         "FP_CORE_UTIL": int(fp_core_util),
@@ -79,7 +99,6 @@ def build_openlane_config(
         h_um = float(meta["height_um"])
         total_macro_area = float(meta["area_um2"]) * macro_count
 
-        # Conservative die estimate guaranteeing room for std-cell ring + channels
         die_w = math.ceil(macro_count * w_um + (macro_count + 1) * min_channel_um + 160.0)
         die_h = math.ceil(h_um + 2.0 * min_channel_um + 220.0)
         die_area = float(die_w * die_h)
@@ -94,17 +113,21 @@ def build_openlane_config(
         )
         guardrail_dict = fp_report.to_dict()
 
+        instances = {
+            _macro_instance_name(i): {
+                "location": [round(80.0 + i * (w_um + min_channel_um), 2), 110.0],
+                "orientation": "N",
+            }
+            for i in range(macro_count)
+        }
         cfg["FP_SIZING"] = "absolute"
         cfg["DIE_AREA"] = [0, 0, die_w, die_h]
+        cfg["PDN_MACRO_CONNECTIONS"] = [
+            f"{inst_name} vccd1 vssd1 vccd1 vssd1" for inst_name in instances
+        ]
         cfg["MACROS"] = {
             macro_name: {
-                "instances": {
-                    f"u_sram_{i}": {
-                        "location": [round(80.0 + i * (w_um + min_channel_um), 2), 110.0],
-                        "orientation": "N",
-                    }
-                    for i in range(macro_count)
-                },
+                "instances": instances,
                 "gds": [str(pdk_base / meta["gds"])],
                 "lef": [str(pdk_base / meta["lef"])],
                 "nl": [str(pdk_base / meta["verilog"])],
@@ -116,9 +139,10 @@ def build_openlane_config(
 
 
 def main(argv: list[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(description="Generate gated OpenLane 2 config.json for accel_tile_wb.")
+    parser = argparse.ArgumentParser(description="Generate gated OpenLane 2 config.json.")
     parser.add_argument("--out", required=True, help="Output config.json path")
     parser.add_argument("--repo-root", default=str(Path(__file__).resolve().parents[1]))
+    parser.add_argument("--design", choices=("accel_tile_wb", "accel_sram_bank_wb"), default="accel_tile_wb")
     parser.add_argument("--precision", type=int, choices=(1, 4, 8), default=4)
     parser.add_argument("--lanes", type=int, default=8)
     parser.add_argument("--vec-len", type=int, default=16)
@@ -132,6 +156,7 @@ def main(argv: list[str] | None = None) -> int:
 
     cfg, report = build_openlane_config(
         repo_root=Path(args.repo_root),
+        design=args.design,
         precision=args.precision,
         lanes=args.lanes,
         vec_len=args.vec_len,

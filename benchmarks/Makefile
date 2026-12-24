@@ -30,7 +30,7 @@ TILE_RTL := \
 
 TB_FILE := tb/tb_accel_tile.v
 
-.PHONY: help init-db test vectors sim synth sta pnr sweep
+.PHONY: help init-db test vectors sim sim_sram synth sta pnr pnr_sram sweep
 
 help:
 	@echo "Standalone Targets (PRECISION=1|4|8, LANES=4|8|16, VEC_LEN=8|16|32, ARCH=0|1|2):"
@@ -38,9 +38,11 @@ help:
 	@echo "  test      Run pytest unit tests"
 	@echo "  vectors   Generate golden hex vectors with gen_vectors.py"
 	@echo "  sim       Stage-1 bit-exactness check + latency cycles on accel_tile_wb"
+	@echo "  sim_sram  Stage-1 Wishbone B4 + OpenRAM 2-bank macro simulation (read-only PDK model)"
 	@echo "  synth     Stage-1 Yosys synthesis stats against sky130_fd_sc_hd"
-	@echo "  pnr       Stage-2 OpenLane 2 signoff run (requires Docker + openlane)"
-	@echo "  sta       [Phase-2 Hook] Standalone OpenSTA timing & power report"
+	@echo "  pnr       Stage-2 OpenLane 2 signoff run on accel_tile_wb (requires Docker)"
+	@echo "  pnr_sram  Stage-2 OpenLane 2 signoff run on accel_sram_bank_wb (requires Docker)"
+	@echo "  sta       Stage-2 OpenLane 2 OpenSTA post-PnR check (requires Docker)"
 	@echo "  sweep     [Phase-2 Hook] Multi-config Pareto frontier sweep"
 
 init-db:
@@ -63,6 +65,13 @@ sim: vectors
 		-o $(RUN_DIR)/accel_tile.vvp \
 		$(TB_FILE) $(TILE_RTL)
 	cd $(RUN_DIR) && vvp accel_tile.vvp | tee sim_tb.log
+
+SRAM_MODEL ?= $(PDK_ROOT)/$(PDK)/libs.ref/sky130_sram_macros/verilog/sky130_sram_1kbyte_1rw1r_32x256_8.v
+sim_sram:
+	@mkdir -p $(RUN_DIR)
+	$(SIMULATOR) -g2012 -o $(RUN_DIR)/sram_bank.vvp \
+		tb/tb_sram_bank.v rtl/accel_sram_bank_wb.v $(SRAM_MODEL)
+	cd $(RUN_DIR) && vvp sram_bank.vvp | tee sim_sram.log
 
 synth:
 	@mkdir -p $(RUN_DIR)
@@ -99,10 +108,33 @@ pnr:
 		--run-tag p$(PRECISION)_l$(LANES)_v$(VEC_LEN)_a$(ARCH) \
 		$(RUN_DIR)/config.json
 
+pnr_sram:
+	@mkdir -p $(RUN_DIR)
+	PYTHONPATH=.. $(PYTHON) -m tools.gen_openlane_cfg \
+		--repo-root .. \
+		--design accel_sram_bank_wb \
+		--out $(RUN_DIR)/config_sram.json \
+		--clock-period $(CLOCK_PERIOD) \
+		--macro $(if $(MACRO),$(MACRO),sky130_sram_1kbyte_1rw1r_32x256_8) \
+		--macro-count $(if $(filter-out 0,$(MACRO_COUNT)),$(MACRO_COUNT),2) \
+		--min-channel-um $(MIN_CHANNEL)
+	@if ! docker info >/dev/null 2>&1; then \
+		echo "[ERROR] Docker Desktop is not running. Config staged at $(RUN_DIR)/config_sram.json; start Docker Desktop to launch PnR."; \
+		exit 3; \
+	fi
+	$(OPENLANE) --dockerized --pdk-root $(PDK_ROOT) --pdk $(PDK) \
+		--run-tag sram_b$(if $(filter-out 0,$(MACRO_COUNT)),$(MACRO_COUNT),2) \
+		$(RUN_DIR)/config_sram.json
+
 sta:
 	@mkdir -p $(RUN_DIR)
-	@echo "[HOOK] Standalone OpenSTA target — wire after first Stage-2 OpenLane 2 netlist is generated."
-	@exit 2
+	@if ! docker info >/dev/null 2>&1; then \
+		echo "[ERROR] Docker Desktop is not running. Start Docker Desktop before running Stage-2 OpenSTA."; \
+		exit 3; \
+	fi
+	$(OPENLANE) --dockerized --pdk-root $(PDK_ROOT) --pdk $(PDK) \
+		--to OpenROAD.STAPostPNR --run-tag p$(PRECISION)_l$(LANES)_v$(VEC_LEN)_a$(ARCH) \
+		$(RUN_DIR)/config.json
 
 sweep:
 	@echo "[HOOK] Phase-2 sweep across (PRECISION, LANES, VEC_LEN, ARCH, sram_banks)."
