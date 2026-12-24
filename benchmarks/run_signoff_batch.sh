@@ -30,7 +30,7 @@ run_one_tile() {
     --precision "$p" --lanes "$l" --vec-len "$v" --arch "$a" \
     --clock-period 15 \
     --out "$out_dir/config.json"
-  "$OPENLANE_BIN" -m "$REPO_ROOT:$REPO_ROOT" --dockerized \
+  "$OPENLANE_BIN" --docker-no-tty -m "$REPO_ROOT:$REPO_ROOT" --dockerized \
     --manual-pdk --pdk-root "$PDK_ROOT" --pdk "$PDK" \
     --design-dir "$out_dir" --run-tag "$tag" \
     "$out_dir/config.json"
@@ -51,7 +51,7 @@ mkdir -p "$SRAM_DIR"
   --min-channel-um 30 \
   --clock-period 15 \
   --out "$SRAM_DIR/config.json"
-"$OPENLANE_BIN" -m "$REPO_ROOT:$REPO_ROOT" --dockerized \
+"$OPENLANE_BIN" --docker-no-tty -m "$REPO_ROOT:$REPO_ROOT" --dockerized \
   --manual-pdk --pdk-root "$PDK_ROOT" --pdk "$PDK" \
   --design-dir "$SRAM_DIR" --run-tag sram_b2_32x256 \
   "$SRAM_DIR/config.json"
