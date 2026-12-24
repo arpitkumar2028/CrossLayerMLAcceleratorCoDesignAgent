@@ -48,7 +48,7 @@ mkdir -p "$SRAM_DIR"
   --design accel_sram_bank_wb \
   --macro sky130_sram_1kbyte_1rw1r_32x256_8 \
   --macro-count 2 \
-  --min-channel-um 30 \
+  --min-channel-um 80 \
   --clock-period 15 \
   --out "$SRAM_DIR/config.json"
 "$OPENLANE_BIN" --docker-no-tty -m "$REPO_ROOT:$REPO_ROOT" --dockerized \

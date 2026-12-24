@@ -99,8 +99,8 @@ def build_openlane_config(
         h_um = float(meta["height_um"])
         total_macro_area = float(meta["area_um2"]) * macro_count
 
-        die_w = math.ceil(macro_count * w_um + (macro_count + 1) * min_channel_um + 160.0)
-        die_h = math.ceil(h_um + 2.0 * min_channel_um + 220.0)
+        die_w = math.ceil(macro_count * w_um + (macro_count + 1) * min_channel_um + 200.0)
+        die_h = math.ceil(h_um + 2.0 * min_channel_um + 260.0)
         die_area = float(die_w * die_h)
 
         fp_report = check_macro_floorplan(
@@ -115,7 +115,7 @@ def build_openlane_config(
 
         instances = {
             _macro_instance_name(i): {
-                "location": [round(80.0 + i * (w_um + min_channel_um), 2), 110.0],
+                "location": [round(100.0 + min_channel_um + i * (w_um + min_channel_um), 2), round(130.0 + min_channel_um, 2)],
                 "orientation": "N",
             }
             for i in range(macro_count)
