@@ -231,7 +231,16 @@ def main(argv: list[str] | None = None) -> int:
         print(json.dumps(row, indent=2))
         return 0
     if args.cmd == "pareto":
-        print(json.dumps(get_pareto_frontier(stage=args.stage, db_path=args.db), indent=2))
+        if args.stage == "proxy":
+            frontier = get_pareto_frontier(
+                stage="proxy",
+                minimize=("area_um2", "est_total_energy_pj", "est_total_cycles"),
+                maximize=("quant_accuracy",),
+                db_path=args.db,
+            )
+        else:
+            frontier = get_pareto_frontier(stage="signoff", db_path=args.db)
+        print(json.dumps(frontier, indent=2))
         return 0
     return 1
 
