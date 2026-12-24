@@ -1,0 +1,7 @@
+<?xml version='1.0' encoding='utf-8'?>
+<testsuites name="results">
+  <testsuite name="all" package="all">
+    <testcase name="test_bnn_bit_exact" classname="tb_tile" time="0.12" />
+    <testcase name="test_wb_handshake" classname="tb_tile" time="0.08" />
+  </testsuite>
+</testsuites>

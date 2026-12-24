@@ -1,0 +1,45 @@
+{
+  "name": "baseline_bnn_tile_wb_v1",
+  "scope": "tile_with_wishbone_and_macro_ports",
+  "notes": "Reference configuration for a parameterized accelerator tile styled after PicoRV32 + 16-neuron BNN tile + Wishbone B4 + OpenRAM macros. Metrics are intentionally null until real EDA logs are parsed.",
+  "pdk": {
+    "name": "sky130A",
+    "std_cell_library": "sky130_fd_sc_hd",
+    "sram_macro_library": "sky130_sram_macros"
+  },
+  "quantization": {
+    "weight_bits": 1,
+    "activation_bits": 1,
+    "accumulator_bits": 16,
+    "sparsity_mode": "dense"
+  },
+  "compute_tile": {
+    "num_neurons": 16,
+    "array_rows": 16,
+    "array_cols": 16,
+    "dataflow": "weight_stationary",
+    "neuron_impl": "tlg"
+  },
+  "memory_and_bus": {
+    "interconnect": "wishbone_b4",
+    "data_width_bits": 32,
+    "sram_banks": 1,
+    "sram_macro_name": null
+  },
+  "constraints": {
+    "clock_name": "clk",
+    "clock_period_ns": 20.0,
+    "max_macro_utilization": 0.65,
+    "min_macro_channel_um": 20.0,
+    "sdc_immutable": true
+  },
+  "baseline_metrics": {
+    "sim_passed": null,
+    "cell_count": null,
+    "area_um2": null,
+    "wns_ns": null,
+    "tns_ns": null,
+    "drc_count": null,
+    "total_power_mw": null
+  }
+}

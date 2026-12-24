@@ -1,0 +1,40 @@
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.venv/
+venv/
+
+# Environment & secrets
+.env
+*.key
+*.pem
+
+# EDA run outputs & temporary artifacts
+runs/
+sim_build/
+results.xml
+*.vcd
+*.fst
+*.vvp
+*.log
+!tests/fixtures/*.log
+*.gds
+*.def
+*.odb
+*.spef
+*.sdf
+
+# SQLite runtime state & journals (schema.sql + db.py are tracked)
+memory/*.db
+memory/*.db-wal
+memory/*.db-shm
+
+# OS / editors
+.DS_Store
+.vscode/
+.idea/
+*.swp
