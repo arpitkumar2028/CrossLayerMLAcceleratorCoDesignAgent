@@ -23,6 +23,10 @@ _YOSYS_AREA_RE = re.compile(r"Chip area for (?:top )?module\s+'[^']+':\s+([0-9]+
 _IVERILOG_TOTAL_RE = re.compile(r"(\d+)\s+checks\s+total,\s*(\d+)\s+errors\s+total")
 _IVERILOG_PASS_RE = re.compile(r"^PASS\s*\(IMPL=(\d+)\):", re.MULTILINE)
 _IVERILOG_FAIL_RE = re.compile(r"^FAIL\s*\(IMPL=(\d+)\):\s*(\d+)\s+errors", re.MULTILINE)
+_IVERILOG_STATS_RE = re.compile(
+    r"^STATS:\s+impl=(\d+)\s+precision=(\d+)\s+lanes=(\d+)\s+vec=(\d+)\s+cycles=(\d+)",
+    re.MULTILINE,
+)
 _YOSYS_FF_RE = re.compile(r"sky130_fd_sc_hd__df\w+\s+(\d+)")
 
 _WNS_RE = re.compile(r"\bwns\s+(?:max\s+)?(-?[0-9]+(?:\.[0-9]+)?)", re.IGNORECASE)
@@ -80,13 +84,24 @@ def parse_iverilog_tb(log_text: str) -> dict[str, Any]:
     checks, errors = (int(x) for x in total_match[-1])
     impl = int(pass_match.group(1) if pass_match else fail_match.group(1))
     sim_passed = pass_match is not None and errors == 0 and checks > 0
-    return {
+    result: dict[str, Any] = {
         "impl": impl,
         "tests_total": checks,
         "tests_passed": max(checks - errors, 0),
         "tests_failed": errors,
         "sim_passed": sim_passed,
     }
+    stats_match = _IVERILOG_STATS_RE.search(log_text)
+    if stats_match:
+        result.update(
+            {
+                "precision_bits": int(stats_match.group(2)),
+                "num_lanes": int(stats_match.group(3)),
+                "vec_len": int(stats_match.group(4)),
+                "latency_cycles": int(stats_match.group(5)),
+            }
+        )
+    return result
 
 
 def parse_yosys_stat(log_text: str) -> dict[str, Any]:

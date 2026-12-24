@@ -41,19 +41,29 @@ def test_parse_sta_power_drc_fixtures():
 def test_parse_yosys_top_module_and_iverilog_tb():
     yosys_top = """   Number of cells:                100
      sky130_fd_sc_hd__dfxtp_1       16
-   Chip area for top module '\\bnn_tile_wb': 98324.300800
+   Chip area for top module '\\accel_tile_wb': 12345.678900
 """
     parsed = parsers.parse_yosys_stat(yosys_top)
     assert parsed["cell_count"] == 100
     assert parsed["ff_count"] == 16
-    assert parsed["area_um2"] == pytest.approx(98324.3008)
+    assert parsed["area_um2"] == pytest.approx(12345.6789)
 
-    tb_pass = """Test 1 (hard-coded tile): 256 checks, 0 errors
-Test 2 (Wishbone tile): 512 checks total, 0 errors total
-PASS (IMPL=2): both tiles match the golden model
+    tb_pass = """STATS: impl=1 precision=4 lanes=8 vec=16 cycles=1
+SUMMARY: 65 checks total, 0 errors total
+PASS (IMPL=1): accel_tile_wb matched golden model
 """
     sim = parsers.parse_iverilog_tb(tb_pass)
-    assert sim == {"impl": 2, "tests_total": 512, "tests_passed": 512, "tests_failed": 0, "sim_passed": True}
+    assert sim == {
+        "impl": 1,
+        "tests_total": 65,
+        "tests_passed": 65,
+        "tests_failed": 0,
+        "sim_passed": True,
+        "precision_bits": 4,
+        "num_lanes": 8,
+        "vec_len": 16,
+        "latency_cycles": 1,
+    }
 
     tb_fail = """Test 2 (Wishbone tile): 512 checks total, 3 errors total
 FAIL (IMPL=0): 3 errors

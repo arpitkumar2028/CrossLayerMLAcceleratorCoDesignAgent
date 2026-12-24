@@ -1,8 +1,8 @@
-=== bnn_tile_wb ===
+=== accel_tile_wb ===
    Number of wires:                512
    Number of cells:                420
      sky130_fd_sc_hd__and2_1        64
      sky130_fd_sc_hd__dfxtp_1       32
      sky130_fd_sc_hd__xnor2_1       16
 
-   Chip area for module '\bnn_tile_wb': 3120.500000
+   Chip area for module '\accel_tile_wb': 3120.500000

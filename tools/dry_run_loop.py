@@ -1,8 +1,8 @@
-"""Day-7 closed-loop dry run proving blocked, accepted, and reverted candidate flows.
+"""Standalone closed-loop dry run proving blocked, accepted, and reverted candidate flows.
 
 Uses real git branch isolation (`tools.git_tx`), deterministic guardrails
-(`policies.guardrails`), Stage-1 EDA execution (`tools.run_stage1`), and
-SQLite auditing (`memory.db`) — zero LLM calls required.
+(`policies.guardrails`), standalone Stage-1 EDA execution (`tools.run_stage1`),
+and SQLite auditing (`memory.db`) — zero external project dependencies.
 """
 
 from __future__ import annotations
@@ -18,7 +18,6 @@ from typing import Any
 from memory.db import (
     DEFAULT_DB_PATH,
     connect,
-    get_run,
     init_db,
     record_guardrail_event,
     record_run,
@@ -31,7 +30,7 @@ from tools.git_tx import (
     get_working_diff,
     revert_candidate,
 )
-from tools.run_stage1 import run_stage1_impl
+from tools.run_stage1 import run_stage1_config
 
 
 def _update_run_git(
@@ -72,18 +71,25 @@ def _checkout_base(repo_root: Path, base_branch: str) -> None:
     )
 
 
-def _find_or_run_baseline(repo_root: Path, db_path: Path) -> int:
+def _find_or_run_baseline(repo_root: Path, db_path: Path, stage1_fn) -> int:
     with connect(db_path) as conn:
         row = conn.execute(
             """
             SELECT run_id FROM runs
-            WHERE stage = 'proxy' AND hypothesis_id = 'stage1_impl_2_tlg' AND status = 'accepted'
+            WHERE stage = 'proxy' AND hypothesis_id = 'p4_l8_v16_a1_parallel_tree' AND status = 'accepted'
             ORDER BY run_id ASC LIMIT 1
             """
         ).fetchone()
     if row is not None:
         return int(row["run_id"])
-    res = run_stage1_impl(2, repo_root=repo_root, db_path=db_path)
+    res = stage1_fn(
+        precision=4,
+        lanes=8,
+        vec_len=16,
+        arch=1,
+        repo_root=repo_root,
+        db_path=db_path,
+    )
     return int(res["run_id"])
 
 
@@ -92,15 +98,15 @@ def execute_dry_run(
     repo_root: Path,
     db_path: Path = DEFAULT_DB_PATH,
     run_tag: str | None = None,
-    stage1_fn=run_stage1_impl,
+    stage1_fn=run_stage1_config,
 ) -> dict[str, Any]:
-    """Execute the 3 controlled dry-run cases and return their audit records."""
+    """Execute 3 controlled dry-run cases on standalone accel_tile_wb."""
     root = repo_root.resolve()
     cfg_path = root / "benchmarks" / "baseline" / "config.json"
     init_db(db_path)
 
     tag = run_tag or datetime.now(timezone.utc).strftime("%Y%m%d_%H%M%S")
-    baseline_id = _find_or_run_baseline(root, db_path)
+    baseline_id = _find_or_run_baseline(root, db_path, stage1_fn)
     results: dict[str, Any] = {"run_tag": tag, "baseline_run_id": baseline_id, "cases": []}
 
     # --- Case 1: Guardrail-blocked edit (relaxed clock period) ---
@@ -151,9 +157,9 @@ def execute_dry_run(
         }
     )
 
-    # --- Case 2: Accepted improvement (tlg -> addertree) ---
-    tx2 = begin_candidate(root, f"dryrun_{tag}_accept_addertree")
-    _write_config(cfg_path, lambda d: d["compute_tile"].update({"neuron_impl": "addertree"}))
+    # --- Case 2: Accepted improvement (INT4 -> 1-bit BNN, same 1-cycle latency, smaller area) ---
+    tx2 = begin_candidate(root, f"dryrun_{tag}_accept_bnn1")
+    _write_config(cfg_path, lambda d: d["quantization"].update({"precision_bits": 1}))
     diff2 = get_working_diff(root)
     hash2 = compute_diff_hash(diff2)
     report2 = check_diff(diff2)
@@ -162,7 +168,10 @@ def execute_dry_run(
         raise RuntimeError(f"Unexpected guardrail block in Case 2: {report2.to_dict()}")
 
     res2 = stage1_fn(
-        1,
+        precision=1,
+        lanes=8,
+        vec_len=16,
+        arch=1,
         repo_root=root,
         db_path=db_path,
         parent_run_id=baseline_id,
@@ -171,9 +180,9 @@ def execute_dry_run(
     )
     if res2["status"] != "accepted":
         revert_candidate(tx2, delete_branch=True)
-        raise RuntimeError(f"Expected Case 2 (addertree) to be accepted, got: {res2}")
+        raise RuntimeError(f"Expected Case 2 (INT4 -> BNN1) to be accepted, got: {res2}")
 
-    commit2 = commit_accept(tx2, f"candidate({tag}): accept addertree (-area vs tlg baseline)")
+    commit2 = commit_accept(tx2, f"candidate({tag}): accept 1-bit BNN (-area vs INT4 baseline)")
     _checkout_base(root, tx2.base_branch)
     _update_run_git(
         run_id=res2["run_id"],
@@ -200,9 +209,9 @@ def execute_dry_run(
         }
     )
 
-    # --- Case 3: Rejected regression (naive vs best accepted addertree) ---
-    tx3 = begin_candidate(root, f"dryrun_{tag}_revert_naive")
-    _write_config(cfg_path, lambda d: d["compute_tile"].update({"neuron_impl": "naive"}))
+    # --- Case 3: Rejected regression (INT8 vs INT4 baseline: larger area, same 1-cycle latency) ---
+    tx3 = begin_candidate(root, f"dryrun_{tag}_revert_int8")
+    _write_config(cfg_path, lambda d: d["quantization"].update({"precision_bits": 8}))
     diff3 = get_working_diff(root)
     hash3 = compute_diff_hash(diff3)
     report3 = check_diff(diff3)
@@ -211,7 +220,10 @@ def execute_dry_run(
         raise RuntimeError(f"Unexpected guardrail block in Case 3: {report3.to_dict()}")
 
     res3 = stage1_fn(
-        0,
+        precision=8,
+        lanes=8,
+        vec_len=16,
+        arch=1,
         repo_root=root,
         db_path=db_path,
         parent_run_id=best_run_id,
@@ -253,7 +265,7 @@ def execute_dry_run(
 
 
 def main(argv: list[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(description="Execute Day-7 3-case closed-loop dry run.")
+    parser = argparse.ArgumentParser(description="Execute standalone 3-case closed-loop dry run.")
     parser.add_argument("--repo-root", default=str(Path(__file__).resolve().parents[1]))
     parser.add_argument("--db", default=str(DEFAULT_DB_PATH))
     parser.add_argument("--run-tag", default=None)

@@ -1,13 +1,13 @@
 # Cross-Layer ML-Accelerator Co-Design Agent
 
-Closed-loop agentic EDA framework optimizing ML accelerators jointly across:
+Standalone closed-loop agentic EDA framework optimizing ML accelerators jointly across:
 - **Numerical precision / sparsity** (`1-bit BNN`, `INT4`, `INT8`)
-- **Compute tile geometry & dataflow** (e.g., `16`-neuron / `16x16` arrays)
+- **Compute tile geometry & dataflow** (`NUM_LANES`, `VEC_LEN`, `serial` / `parallel_tree` / `pipelined`)
 - **On-chip SRAM / OpenRAM macro banking & Wishbone B4 / AXI-Lite interconnect contention**
 - **Physical design on SkyWater 130nm (`sky130_fd_sc_hd`)** via OpenLane 2 / OpenROAD
 
 Instead of one-shot RTL generation, every candidate edit passes deterministic guardrails and a **two-stage verification funnel**:
-1. **Stage 1 — Fast Proxy Funnel:** Cocotb bit-exactness check + Yosys synthesis stats + analytical SRAM/interconnect estimate.
+1. **Stage 1 — Fast Proxy Funnel:** Python golden-model vector generation + simulator bit-exactness check (with cycle latency) + Yosys synthesis stats.
 2. **Stage 2 — Signoff Funnel (Pareto-improving candidates only):** OpenLane 2 / OpenROAD PnR + STA + power/DRC reports.
 
 ## Hard Safety Guarantees
@@ -20,8 +20,11 @@ Instead of one-shot RTL generation, every candidate edit passes deterministic gu
 ```text
 ├── agents/prompts/          # Role-scoped JSON contracts (planner, patcher, critic)
 ├── benchmarks/
-│   ├── Makefile             # Hooks: sim, synth, sta, pnr, sweep
-│   └── baseline/            # Reference config & baseline provenance notes
+│   ├── Makefile             # Self-contained sim, synth, sta, pnr targets
+│   ├── gen_vectors.py       # Deterministic Python golden model (1-bit, INT4, INT8)
+│   ├── rtl/                 # Standalone parameterized accel_tile_wb + accel_mac_unit
+│   ├── tb/                  # Standalone Wishbone B4 testbench (tb_accel_tile.v)
+│   └── baseline/            # Reference configuration & notes
 ├── memory/
 │   ├── schema.sql           # Canonical SQLite DDL for runs.db
 │   └── db.py                # Init, insert, query, and Pareto helpers
@@ -29,8 +32,11 @@ Instead of one-shot RTL generation, every candidate edit passes deterministic gu
 │   └── guardrails.py        # Deterministic diff, PDK, assertion, SDC, and macro checks
 ├── tools/
 │   ├── eda_runner.py        # Typed CLI wrappers (sim, synth, sta, pnr) -> compact JSON
-│   ├── parsers.py           # Strict EDA log parsers (Yosys, Cocotb, STA, power, DRC)
-│   └── git_tx.py            # Branch isolation, diff hashing, and auto-revert
+│   ├── parsers.py           # Strict EDA log parsers (Yosys, Cocotb, Icarus, OpenLane 2)
+│   ├── git_tx.py            # Branch isolation, diff hashing, and auto-revert
+│   ├── run_stage1.py        # Stage-1 sim+synth runner & DB logger
+│   ├── dry_run_loop.py      # 3-case closed-loop proof (blocked / accepted / reverted)
+│   └── calibrate_proxy.py   # OpenLane 2 signoff ingestion & proxy Spearman correlation
 └── tests/                   # Unit tests & sanitized log fixtures
 ```
 
@@ -45,20 +51,9 @@ python3 -m memory.db init
 # Run unit tests
 pytest
 
-# Check EDA runner CLI
-python3 -m tools.eda_runner --help
+# Run Stage-1 standalone baseline (INT4, 8 lanes, vec=16, parallel_tree)
+python3 -m tools.run_stage1 --precision 4 --lanes 8 --vec-len 16 --arch 1
+
+# Run 3-case closed-loop safety dry run (blocked / accepted / reverted)
+python3 -m tools.dry_run_loop
 ```
-
-## Prior Baseline Integration
-Designed to wrap parameterized accelerator tiles behind a fixed **Wishbone B4** slave interface with decoupled **OpenRAM (`sky130_sram_macros`)** macro ports, reusing the PicoRV32 + 16-neuron BNN tile style flow (e.g., `~/synapse-v` as a read-only reference).
-
-## Phase-1 Status
-- [x] Repository contract scaffolded
-- [x] SQLite schema & query helpers (`memory/schema.sql`, `memory/db.py`)
-- [x] Deterministic guardrails incl. SDC/clock immutability (`policies/guardrails.py`)
-- [x] Git transaction / rollback helper (`tools/git_tx.py`)
-- [x] Strict log parsers & typed CLI wrapper (`tools/parsers.py`, `tools/eda_runner.py`)
-- [x] Planner / Patcher / Critic role prompts (`agents/prompts/`)
-- [x] Unit tests for guardrails, parsers, DB, and git rollback
-- [ ] Baseline RTL/testbench hookup & first real Stage-1 run (Day 6)
-- [ ] Calibrated Stage-2 OpenLane 2 signoff loop (Phase 2)
