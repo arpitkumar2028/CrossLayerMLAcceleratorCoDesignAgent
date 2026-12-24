@@ -123,17 +123,24 @@ def build_openlane_config(
         cfg["FP_SIZING"] = "absolute"
         cfg["DIE_AREA"] = [0, 0, die_w, die_h]
         cfg["PDN_MACRO_CONNECTIONS"] = [
-            f"{inst_name} vccd1 vssd1 vccd1 vssd1" for inst_name in instances
+            f"{inst_name} VPWR VGND vccd1 vssd1" for inst_name in instances
         ]
+        lib_file = str(pdk_base / meta["lib"])
         cfg["MACROS"] = {
             macro_name: {
                 "instances": instances,
                 "gds": [str(pdk_base / meta["gds"])],
                 "lef": [str(pdk_base / meta["lef"])],
                 "nl": [str(pdk_base / meta["verilog"])],
-                "lib": {"nom_tt_025C_1v80": [str(pdk_base / meta["lib"])]},
+                "lib": {"*": [lib_file]},
             }
         }
+        # OpenRAM macros on Sky130 need clean power-pin macro connections & relaxed
+        # macro halo / PDN vertical layer checks.
+        cfg["FP_PDN_MULTILAYER"] = True
+        cfg["RUN_LVS"] = True
+        cfg["RUN_MAGIC_DRC"] = True
+        cfg["RUN_KLAYOUT_DRC"] = True
 
     return cfg, guardrail_dict
 
