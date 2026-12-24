@@ -30,13 +30,14 @@ run_one_tile() {
     --precision "$p" --lanes "$l" --vec-len "$v" --arch "$a" \
     --clock-period 15 \
     --out "$out_dir/config.json"
-  "$OPENLANE_BIN" --dockerized --pdk-root "$PDK_ROOT" --pdk "$PDK" \
-    --run-dir "$out_dir" --run-tag "$tag" \
+  "$OPENLANE_BIN" -m "$REPO_ROOT:$REPO_ROOT" --dockerized \
+    --manual-pdk --pdk-root "$PDK_ROOT" --pdk "$PDK" \
+    --design-dir "$out_dir" --run-tag "$tag" \
     "$out_dir/config.json"
 }
 
-run_one_tile 1 8 16 1 p1_l8_v16_a1_parallel_tree
 run_one_tile 4 8 16 0 p4_l8_v16_a0_serial
+run_one_tile 1 8 16 1 p1_l8_v16_a1_parallel_tree
 run_one_tile 4 8 16 1 p4_l8_v16_a1_parallel_tree
 
 # 2-bank OpenRAM macro wrapper signoff
@@ -50,8 +51,9 @@ mkdir -p "$SRAM_DIR"
   --min-channel-um 30 \
   --clock-period 15 \
   --out "$SRAM_DIR/config.json"
-"$OPENLANE_BIN" --dockerized --pdk-root "$PDK_ROOT" --pdk "$PDK" \
-  --run-dir "$SRAM_DIR" --run-tag sram_b2_32x256 \
+"$OPENLANE_BIN" -m "$REPO_ROOT:$REPO_ROOT" --dockerized \
+  --manual-pdk --pdk-root "$PDK_ROOT" --pdk "$PDK" \
+  --design-dir "$SRAM_DIR" --run-tag sram_b2_32x256 \
   "$SRAM_DIR/config.json"
 
 # Phase-4 automatic ingestion & proxy calibration

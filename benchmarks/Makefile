@@ -104,8 +104,8 @@ pnr:
 		echo "[ERROR] Docker Desktop is not running. Config staged at $(RUN_DIR)/config.json; start Docker Desktop to launch PnR."; \
 		exit 3; \
 	fi
-	$(OPENLANE) --dockerized --pdk-root $(PDK_ROOT) --pdk $(PDK) \
-		--run-tag p$(PRECISION)_l$(LANES)_v$(VEC_LEN)_a$(ARCH) \
+	$(OPENLANE) -m $(CURDIR)/..:$(CURDIR)/.. --dockerized --manual-pdk --pdk-root $(PDK_ROOT) --pdk $(PDK) \
+		--design-dir $(RUN_DIR) --run-tag p$(PRECISION)_l$(LANES)_v$(VEC_LEN)_a$(ARCH) \
 		$(RUN_DIR)/config.json
 
 pnr_sram:
@@ -122,8 +122,8 @@ pnr_sram:
 		echo "[ERROR] Docker Desktop is not running. Config staged at $(RUN_DIR)/config_sram.json; start Docker Desktop to launch PnR."; \
 		exit 3; \
 	fi
-	$(OPENLANE) --dockerized --pdk-root $(PDK_ROOT) --pdk $(PDK) \
-		--run-tag sram_b$(if $(filter-out 0,$(MACRO_COUNT)),$(MACRO_COUNT),2) \
+	$(OPENLANE) -m $(CURDIR)/..:$(CURDIR)/.. --dockerized --manual-pdk --pdk-root $(PDK_ROOT) --pdk $(PDK) \
+		--design-dir $(RUN_DIR) --run-tag sram_b$(if $(filter-out 0,$(MACRO_COUNT)),$(MACRO_COUNT),2) \
 		$(RUN_DIR)/config_sram.json
 
 sta:
