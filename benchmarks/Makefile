@@ -62,15 +62,25 @@ synth:
 		tee -o $(RUN_DIR)/yosys_stat.log stat -liberty $(LIBERTY)" > $(RUN_DIR)/yosys_stdout.log 2>&1
 	@cat $(RUN_DIR)/yosys_stat.log
 
+OPENLANE_VENV ?= $(HOME)/synapse-v/venv
+OPENLANE      ?= $(OPENLANE_VENV)/bin/openlane
+IMPL_NAME      = $(if $(filter 0,$(IMPL)),naive,$(if $(filter 1,$(IMPL)),addertree,tlg))
+
 sta:
 	@mkdir -p $(RUN_DIR)
-	@echo "[HOOK] sta not wired to signoff netlist/SDC yet. RUN_DIR=$(RUN_DIR)"
+	@echo "[INFO] Use tools/calibrate_proxy.py to ingest existing OpenLane 2 STA/power metrics, or run 'make pnr' with Docker Desktop running."
 	@exit 2
 
 pnr:
 	@mkdir -p $(RUN_DIR)
-	@echo "[HOOK] pnr intentionally deferred to Phase 2 (OpenLane 2 --dockerized). RUN_DIR=$(RUN_DIR)"
-	@exit 2
+	@if ! docker info >/dev/null 2>&1; then \
+		echo "[ERROR] Docker Desktop is not running. Start Docker Desktop before running Stage-2 OpenLane 2 PnR."; \
+		exit 3; \
+	fi
+	@python3 -c "import json, pathlib; src = pathlib.Path('$(BASELINE_REPO)/flow/tile_wb_$(IMPL_NAME)/config.json'); cfg = json.loads(src.read_text()); cfg['VERILOG_FILES'] = [str((src.parent / v.removeprefix('dir::')).resolve()) if v.startswith('dir::') else v for v in cfg['VERILOG_FILES']]; pathlib.Path('$(RUN_DIR)/config.json').write_text(json.dumps(cfg, indent=2) + '\n')"
+	$(OPENLANE) --dockerized --pdk-root $(PDK_ROOT) --pdk $(PDK) \
+		--run-tag stage2_$(IMPL_NAME) \
+		$(RUN_DIR)/config.json
 
 sweep:
 	@echo "[HOOK] sweep placeholder — Phase 2 Pareto frontier sweep over precision/tile/banking."

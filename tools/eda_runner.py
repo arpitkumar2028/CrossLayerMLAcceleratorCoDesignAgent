@@ -133,7 +133,10 @@ def run_stage(
                 metrics.update(parsers.parse_file(power_report_path, parsers.parse_power_report))
         elif stage == "pnr":
             if report_path is not None:
-                metrics.update(parsers.parse_file(report_path, parsers.parse_sta_report))
+                if str(report_path).endswith(".json"):
+                    metrics.update(parsers.parse_file(report_path, parsers.parse_openlane_metrics_json))
+                else:
+                    metrics.update(parsers.parse_file(report_path, parsers.parse_sta_report))
             if power_report_path is not None:
                 metrics.update(parsers.parse_file(power_report_path, parsers.parse_power_report))
             if drc_report_path is not None:

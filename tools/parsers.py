@@ -7,6 +7,7 @@ Zero-hallucination contract:
 
 from __future__ import annotations
 
+import json
 import re
 import xml.etree.ElementTree as ET
 from pathlib import Path
@@ -134,6 +135,45 @@ def parse_drc_report(log_text: str) -> dict[str, Any]:
         raise ParseError("Missing DRC violation count in DRC report.")
     return {
         "drc_count": int(match.group(1)),
+    }
+
+
+def parse_openlane_metrics_json(json_text: str) -> dict[str, Any]:
+    """Parse OpenLane 2 `final/metrics.json` strictly into canonical signoff metrics."""
+    try:
+        raw = json.loads(json_text)
+    except json.JSONDecodeError as exc:
+        raise ParseError(f"Malformed OpenLane metrics.json: {exc}") from exc
+
+    required = (
+        "design__instance__count",
+        "design__instance__area",
+        "timing__setup__ws",
+        "timing__setup__tns",
+        "power__total",
+        "magic__drc_error__count",
+        "klayout__drc_error__count",
+        "design__lvs_error__count",
+    )
+    missing = [k for k in required if not isinstance(raw.get(k), (int, float))]
+    if missing:
+        raise ParseError(f"Missing or non-numeric keys in OpenLane metrics.json: {missing}")
+
+    magic_drc = int(raw["magic__drc_error__count"])
+    klayout_drc = int(raw["klayout__drc_error__count"])
+    return {
+        "cell_count": int(raw["design__instance__count"]),
+        "area_um2": float(raw["design__instance__area"]),
+        "die_area_um2": float(raw["design__die__area"]) if isinstance(raw.get("design__die__area"), (int, float)) else None,
+        "core_area_um2": float(raw["design__core__area"]) if isinstance(raw.get("design__core__area"), (int, float)) else None,
+        "wns_ns": float(raw["timing__setup__ws"]),
+        "tns_ns": float(raw["timing__setup__tns"]),
+        "total_power_mw": round(float(raw["power__total"]) * 1000.0, 6),
+        "magic_drc_count": magic_drc,
+        "klayout_drc_count": klayout_drc,
+        "drc_count": magic_drc + klayout_drc,
+        "lvs_error_count": int(raw["design__lvs_error__count"]),
+        "wirelength_um": float(raw["route__wirelength"]) if isinstance(raw.get("route__wirelength"), (int, float)) else None,
     }
 
 
