@@ -45,9 +45,9 @@ module tb_sram_bank;
       @(negedge clk);
       adr = a; we = 1'b0; cyc = 1'b1; stb = 1'b1;
       @(posedge clk);
+      @(negedge clk);
       #5;
       rd = dat_r;
-      @(negedge clk);
       cyc = 1'b0; stb = 1'b0;
       checks = checks + 1;
       if (rd !== expected) begin
@@ -62,9 +62,9 @@ module tb_sram_bank;
       @(negedge clk);
       acc_bank = bank; acc_raddr = waddr; acc_ren = 1'b1;
       @(posedge clk);
+      @(negedge clk);
       #5;
       rd = acc_rdata;
-      @(negedge clk);
       acc_ren = 1'b0;
       checks = checks + 1;
       if (rd !== expected) begin
