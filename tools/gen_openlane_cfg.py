@@ -27,7 +27,7 @@ def load_macro_manifest(manifest_path: Path = DEFAULT_MANIFEST) -> dict[str, Any
 
 
 def _macro_instance_name(index: int) -> str:
-    return f"g_bank[{index}].g_b{index}.u_sram_{index}"
+    return "u_sram_0" if index == 0 else f"g_b{index}.u_sram_{index}"
 
 
 def build_openlane_config(
