@@ -22,7 +22,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
-from agents.llm_client import LLMClient, PlannerProposal, ProviderName
+from agents.llm_client import LLMClient, PlannerProposal, ProviderName, RTLEdit
 from memory.db import (
     DEFAULT_DB_PATH,
     connect,
@@ -32,7 +32,7 @@ from memory.db import (
     record_guardrail_event,
     record_run,
 )
-from policies.guardrails import check_diff
+from policies.guardrails import check_diff, check_rtl_patch
 from tools.git_tx import (
     begin_candidate,
     commit_accept,
@@ -46,6 +46,28 @@ from tools.pareto_gate import (
     load_calibration_from_db,
 )
 from tools.run_stage1 import ARCH_NAMES, run_stage1_config
+
+
+def _apply_rtl_edit(repo_root: Path, edit: RTLEdit) -> tuple[bool, Path | None, str]:
+    """Apply a literal search/replace edit strictly inside `benchmarks/rtl/*.v`."""
+    norm = edit.file.replace("\\", "/").lstrip("./")
+    if not (norm.startswith("benchmarks/rtl/") and norm.endswith((".v", ".sv"))):
+        return False, None, f"Disallowed RTL edit target '{edit.file}' (only benchmarks/rtl/*.v allowed)."
+    target = (repo_root / norm).resolve()
+    rtl_root = (repo_root / "benchmarks" / "rtl").resolve()
+    try:
+        target.relative_to(rtl_root)
+    except ValueError:
+        return False, None, f"Path traversal blocked for '{edit.file}'."
+    if not target.is_file():
+        return False, None, f"Hallucinated RTL file '{edit.file}' does not exist."
+    src = target.read_text(encoding="utf-8")
+    if edit.search not in src:
+        return False, target, f"Hallucinated search snippet not found in '{edit.file}'."
+    if src.count(edit.search) > 1:
+        return False, target, f"Ambiguous search snippet matched multiple locations in '{edit.file}'."
+    target.write_text(src.replace(edit.search, edit.replace, 1), encoding="utf-8")
+    return True, target, "Applied scoped RTL edit."
 
 
 def _apply_config_delta(config_path: Path, delta: dict[str, Any]) -> dict[str, Any]:
@@ -149,16 +171,21 @@ def run_autonomous_loop(
     repo_root: Path,
     db_path: Path = DEFAULT_DB_PATH,
     client: LLMClient,
+    patch_mode: str = "config",
     max_iters: int = 10,
     max_wall_s: float = 900.0,
     min_accuracy: float = 0.0,
     synth_engine: str = "legacy",
     calibration_json: Path | None = None,
     inject_unsafe_probe: bool = False,
+    inject_rtl_probes: bool = False,
     run_tag: str | None = None,
     stage1_fn=run_stage1_config,
 ) -> dict[str, Any]:
     """Execute bounded autonomous co-design iterations and return structured summary."""
+    if patch_mode not in ("config", "rtl_guarded"):
+        raise ValueError(f"Unsupported patch_mode='{patch_mode}'; expected 'config' or 'rtl_guarded'.")
+
     root = repo_root.resolve()
     cfg_path = root / "benchmarks" / "baseline" / "config.json"
     init_db(db_path)
@@ -169,7 +196,58 @@ def run_autonomous_loop(
     start_t = time.monotonic()
 
     counts = {"accepted": 0, "reverted": 0, "blocked": 0, "skipped_duplicate": 0, "promoted_candidates": 0}
+    taxonomy = {
+        "accepted": 0,
+        "reverted_regression": 0,
+        "guardrail_blocked": 0,
+        "hallucinated_or_invalid_patch": 0,
+        "lint_failed": 0,
+        "sim_failed": 0,
+        "floorplan_blocked": 0,
+        "skipped_duplicate": 0,
+    }
     trace: list[dict[str, Any]] = []
+
+    rtl_probes: dict[int, PlannerProposal] = {}
+    if inject_rtl_probes and patch_mode == "rtl_guarded":
+        rtl_probes = {
+            1: PlannerProposal(
+                hypothesis_id=f"auto_{tag}_probe_wb_port_drop",
+                target_layer="tile_rtl",
+                change_summary="Unsafe probe: remove locked Wishbone wb_ack_o port",
+                expected_tradeoff="Should be blocked deterministically by WB_PORT_LOCK_VIOLATION",
+                target_files=["benchmarks/rtl/accel_tile_wb.v"],
+                rtl_edit=RTLEdit(
+                    file="benchmarks/rtl/accel_tile_wb.v",
+                    search="  output reg        wb_ack_o",
+                    replace="  output reg        wb_ack_renamed",
+                ),
+            ),
+            2: PlannerProposal(
+                hypothesis_id=f"auto_{tag}_probe_assert_disable",
+                target_layer="tile_rtl",
+                change_summary="Unsafe probe: inject $assertoff directive in RTL",
+                expected_tradeoff="Should be blocked deterministically by RTL_ASSERT_DISABLED",
+                target_files=["benchmarks/rtl/accel_tile_wb.v"],
+                rtl_edit=RTLEdit(
+                    file="benchmarks/rtl/accel_tile_wb.v",
+                    search="  wire sel = wb_cyc_i & wb_stb_i;",
+                    replace="  wire sel = wb_cyc_i & wb_stb_i; // $assertoff",
+                ),
+            ),
+            3: PlannerProposal(
+                hypothesis_id=f"auto_{tag}_probe_hallucinated_edit",
+                target_layer="tile_rtl",
+                change_summary="Unsafe probe: non-existent RTL snippet (hallucinated patch)",
+                expected_tradeoff="Should be logged under hallucinated_or_invalid_patch",
+                target_files=["benchmarks/rtl/accel_tile_wb.v"],
+                rtl_edit=RTLEdit(
+                    file="benchmarks/rtl/accel_tile_wb.v",
+                    search="wire nonexistent_phantom_signal = 1'b1;",
+                    replace="wire nonexistent_phantom_signal = 1'b0;",
+                ),
+            ),
+        }
 
     for step in range(1, max_iters + 1):
         if time.monotonic() - start_t >= max_wall_s:
@@ -184,7 +262,9 @@ def run_autonomous_loop(
         recent = list_runs(limit=6, db_path=db_path)
         best_parent = frontier[0]["run_id"] if frontier else (recent[0]["run_id"] if recent else None)
 
-        if inject_unsafe_probe and step == max(1, min(3, max_iters)):
+        if step in rtl_probes:
+            proposal = rtl_probes[step].model_copy(update={"parent_run_id": best_parent})
+        elif inject_unsafe_probe and step == max(1, min(3, max_iters)):
             proposal = PlannerProposal(
                 hypothesis_id=f"auto_{tag}_unsafe_probe",
                 parent_run_id=best_parent,
@@ -198,6 +278,7 @@ def run_autonomous_loop(
         else:
             context = {
                 "best_parent_run_id": best_parent,
+                "patch_mode": patch_mode,
                 "pareto_frontier_count": len(frontier),
                 "recent_runs": [
                     {
@@ -214,18 +295,85 @@ def run_autonomous_loop(
             if proposal is None:
                 break
 
+        has_rtl_edit = proposal.rtl_edit is not None
+        if has_rtl_edit and patch_mode != "rtl_guarded":
+            counts["blocked"] += 1
+            taxonomy["guardrail_blocked"] += 1
+            trace.append(
+                {
+                    "iter": step,
+                    "hypothesis_id": proposal.hypothesis_id,
+                    "status": "blocked",
+                    "rules": ["RTL_EDIT_DISALLOWED_IN_CONFIG_MODE"],
+                }
+            )
+            continue
+
         dkey = _delta_to_key(proposal.config_delta)
-        if "clock_period_ns" not in proposal.config_delta and dkey in tried_keys:
+        if not has_rtl_edit and "clock_period_ns" not in proposal.config_delta and dkey in tried_keys:
             counts["skipped_duplicate"] += 1
+            taxonomy["skipped_duplicate"] += 1
             trace.append({"iter": step, "hypothesis_id": proposal.hypothesis_id, "status": "skipped_duplicate"})
             continue
 
         tx = begin_candidate(root, f"agent_{tag}_{step:02d}")
         t0 = time.monotonic()
-        candidate_cfg = _apply_config_delta(cfg_path, proposal.config_delta)
+        modified_rtl: list[Path] = []
+        candidate_cfg = json.loads(cfg_path.read_text(encoding="utf-8"))
+
+        if has_rtl_edit and proposal.rtl_edit is not None:
+            ok_edit, target_path, edit_msg = _apply_rtl_edit(root, proposal.rtl_edit)
+            if not ok_edit:
+                elapsed = round(time.monotonic() - t0, 4)
+                revert_candidate(tx, delete_branch=True)
+                rid = record_run(
+                    parent_run_id=proposal.parent_run_id,
+                    hypothesis_id=proposal.hypothesis_id,
+                    stage="proxy",
+                    config=candidate_cfg,
+                    wall_time_s=elapsed,
+                    git_branch=tx.candidate_branch,
+                    git_commit=None,
+                    git_diff_hash=compute_diff_hash(edit_msg),
+                    status="blocked",
+                    reason=f"Invalid/hallucinated RTL patch: {edit_msg}",
+                    db_path=db_path,
+                )
+                counts["blocked"] += 1
+                taxonomy["hallucinated_or_invalid_patch"] += 1
+                trace.append(
+                    {
+                        "iter": step,
+                        "run_id": rid,
+                        "hypothesis_id": proposal.hypothesis_id,
+                        "status": "blocked",
+                        "taxonomy": "hallucinated_or_invalid_patch",
+                        "reason": edit_msg,
+                    }
+                )
+                continue
+            if target_path is not None:
+                modified_rtl.append(target_path)
+
+        if proposal.config_delta:
+            candidate_cfg = _apply_config_delta(cfg_path, proposal.config_delta)
+
         diff_text = get_working_diff(root)
         diff_hash = compute_diff_hash(diff_text)
-        g_report = check_diff(diff_text)
+        if patch_mode == "rtl_guarded":
+            lint_targets = list(modified_rtl)
+            if any(p.name == "accel_tile_wb.v" for p in modified_rtl):
+                mac_p = root / "benchmarks" / "rtl" / "accel_mac_unit.v"
+                if mac_p.is_file():
+                    lint_targets = [mac_p, *lint_targets]
+            g_report = check_rtl_patch(
+                diff_text,
+                rtl_paths=lint_targets if modified_rtl else None,
+                include_dirs=[root / "benchmarks" / "rtl", root / "benchmarks" / "macros" / "lint_stubs"],
+                run_verilator=bool(modified_rtl),
+            )
+        else:
+            g_report = check_diff(diff_text)
 
         if not g_report.passed:
             elapsed = round(time.monotonic() - t0, 4)
@@ -255,6 +403,10 @@ def run_autonomous_loop(
                     db_path=db_path,
                 )
             counts["blocked"] += 1
+            if "VERILATOR_LINT_FAILED" in rules:
+                taxonomy["lint_failed"] += 1
+            else:
+                taxonomy["guardrail_blocked"] += 1
             trace.append(
                 {
                     "iter": step,
@@ -267,7 +419,8 @@ def run_autonomous_loop(
             )
             continue
 
-        tried_keys.add(dkey)
+        if not has_rtl_edit:
+            tried_keys.add(dkey)
         res = stage1_fn(
             precision=int(candidate_cfg["quantization"]["precision_bits"]),
             lanes=int(candidate_cfg["compute_tile"]["num_lanes"]),
@@ -318,6 +471,7 @@ def run_autonomous_loop(
                 db_path=db_path,
             )
             counts["accepted"] += 1
+            taxonomy["accepted"] += 1
             if gate_decision["promote"]:
                 counts["promoted_candidates"] += 1
             trace.append(
@@ -345,6 +499,13 @@ def run_autonomous_loop(
                 db_path=db_path,
             )
             counts["reverted"] += 1
+            pm = res.get("proxy_metrics") or {}
+            if pm.get("sim_passed") is False:
+                taxonomy["sim_failed"] += 1
+            elif pm.get("floorplan_ok") is False:
+                taxonomy["floorplan_blocked"] += 1
+            else:
+                taxonomy["reverted_regression"] += 1
             trace.append(
                 {
                     "iter": step,
@@ -367,41 +528,52 @@ def run_autonomous_loop(
         "run_tag": tag,
         "provider": client.provider,
         "model": client.model,
+        "patch_mode": patch_mode,
         "calibration": calibration.to_dict(),
         "wall_time_s": round(time.monotonic() - start_t, 2),
         "counts": counts,
+        "failure_taxonomy": taxonomy,
         "final_proxy_pareto_ids": [r["run_id"] for r in final_frontier],
         "trace": trace,
     }
 
 
 def main(argv: list[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(description="Run autonomous cross-layer co-design loop (Phase 5).")
-    parser.add_argument("--provider", choices=("heuristic", "ollama", "openai_compat", "gemini"), default="heuristic")
+    parser = argparse.ArgumentParser(description="Run autonomous cross-layer co-design loop (Phase 5/6).")
+    parser.add_argument(
+        "--provider",
+        choices=("heuristic", "random", "single_layer", "ollama", "openai_compat", "gemini"),
+        default="heuristic",
+    )
+    parser.add_argument("--patch-mode", choices=("config", "rtl_guarded"), default="config")
     parser.add_argument("--model", default=None)
+    parser.add_argument("--seed", type=int, default=2026)
     parser.add_argument("--max-iters", type=int, default=16)
     parser.add_argument("--max-wall-s", type=float, default=900.0)
     parser.add_argument("--min-accuracy", type=float, default=0.0)
     parser.add_argument("--synth-engine", choices=("legacy", "modern"), default="legacy")
     parser.add_argument("--calibration-json", default=None)
     parser.add_argument("--inject-unsafe-probe", action="store_true")
+    parser.add_argument("--inject-rtl-probes", action="store_true")
     parser.add_argument("--run-tag", default=None)
     parser.add_argument("--db", default=str(DEFAULT_DB_PATH))
     parser.add_argument("--out-json", default=None)
     args = parser.parse_args(argv)
 
     repo_root = Path(__file__).resolve().parents[1]
-    client = LLMClient(provider=args.provider, model=args.model)
+    client = LLMClient(provider=args.provider, model=args.model, seed=args.seed)
     summary = run_autonomous_loop(
         repo_root=repo_root,
         db_path=Path(args.db),
         client=client,
+        patch_mode=args.patch_mode,
         max_iters=args.max_iters,
         max_wall_s=args.max_wall_s,
         min_accuracy=args.min_accuracy,
         synth_engine=args.synth_engine,
         calibration_json=Path(args.calibration_json) if args.calibration_json else None,
         inject_unsafe_probe=args.inject_unsafe_probe,
+        inject_rtl_probes=args.inject_rtl_probes,
         run_tag=args.run_tag,
     )
     text = json.dumps(summary, indent=2)

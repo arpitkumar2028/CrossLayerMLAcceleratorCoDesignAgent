@@ -20,7 +20,7 @@ from typing import Any, Literal
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
 PROMPTS_DIR = Path(__file__).resolve().parent / "prompts"
-ProviderName = Literal["heuristic", "ollama", "openai_compat", "gemini"]
+ProviderName = Literal["heuristic", "random", "single_layer", "ollama", "openai_compat", "gemini"]
 
 _JSON_FENCE_RE = re.compile(r"```(?:json)?\s*(\{.*?\})\s*```", re.DOTALL)
 
@@ -40,6 +40,16 @@ class ConfigDelta(BaseModel):
     clock_period_ns: float | None = None
 
 
+class RTLEdit(BaseModel):
+    """Scoped literal search/replace edit restricted to `benchmarks/rtl/*.v`."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    file: str
+    search: str
+    replace: str
+
+
 class PlannerProposal(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
@@ -50,7 +60,8 @@ class PlannerProposal(BaseModel):
     expected_tradeoff: str
     target_files: list[str]
     stage_to_run: Literal["proxy", "signoff"] = "proxy"
-    config_delta: dict[str, Any]
+    config_delta: dict[str, Any] = Field(default_factory=dict)
+    rtl_edit: RTLEdit | None = None
 
 
 class CriticDecision(BaseModel):
@@ -139,8 +150,10 @@ class LLMClient:
         api_key: str | None = None,
         timeout_s: float = 60.0,
         max_retries: int = 2,
+        seed: int = 2026,
     ) -> None:
         self.provider = provider
+        self.seed = seed
         self.model = model or os.environ.get("LLM_MODEL") or self._default_model(provider)
         self.base_url = (base_url or os.environ.get("LLM_BASE_URL") or self._default_base_url(provider)).rstrip("/")
         self.api_key = api_key if api_key is not None else os.environ.get("LLM_API_KEY", "")
@@ -151,6 +164,8 @@ class LLMClient:
     def _default_model(provider: ProviderName) -> str:
         return {
             "heuristic": "deterministic-pareto-v1",
+            "random": "uniform-random-v1",
+            "single_layer": "tile-only-sweep-v1",
             "ollama": "qwen2.5-coder:3b",
             "openai_compat": "llama-3.3-70b-versatile",
             "gemini": "gemini-2.5-flash",
@@ -160,10 +175,25 @@ class LLMClient:
     def _default_base_url(provider: ProviderName) -> str:
         return {
             "heuristic": "",
+            "random": "",
+            "single_layer": "",
             "ollama": "http://localhost:11434",
             "openai_compat": "https://api.groq.com/openai/v1",
             "gemini": "https://generativelanguage.googleapis.com/v1beta",
         }[provider]
+
+    def is_live_configured(self) -> bool:
+        if self.provider in ("heuristic", "random", "single_layer"):
+            return True
+        if self.provider in ("openai_compat", "gemini"):
+            return bool(self.api_key)
+        if self.provider == "ollama":
+            try:
+                with urllib.request.urlopen(f"{self.base_url}/api/tags", timeout=2.0):
+                    return True
+            except Exception:
+                return False
+        return False
 
     def _call_remote(self, system_prompt: str, user_payload: dict[str, Any]) -> str:
         user_msg = json.dumps(user_payload, indent=2)
@@ -222,6 +252,61 @@ class LLMClient:
         raise ValueError(f"Unsupported remote provider: {self.provider}")
 
     def plan_next(self, context: dict[str, Any], *, step_index: int, tried_keys: set[str]) -> PlannerProposal | None:
+        if self.provider == "random":
+            import random as _rand
+
+            rng = _rand.Random(self.seed + step_index * 17)
+            for _ in range(40):
+                p = rng.choice([1, 4, 8])
+                ln = rng.choice([4, 8])
+                vec = rng.choice([8, 16])
+                arch = rng.choice([0, 1, 2])
+                banks = rng.choice([1, 2, 4])
+                sp_mode = rng.choice(["dense", "zero_skip"])
+                sp_ratio = rng.choice([0.3, 0.4, 0.5]) if sp_mode == "zero_skip" else 0.0
+                delta = {
+                    "precision_bits": p,
+                    "num_lanes": ln,
+                    "vec_len": vec,
+                    "arch_sel": arch,
+                    "sram_banks": banks,
+                    "sparsity_mode": sp_mode,
+                    "sparsity_ratio": sp_ratio,
+                }
+                if json.dumps(delta, sort_keys=True) not in tried_keys:
+                    return PlannerProposal(
+                        hypothesis_id=f"rand_iter_{step_index:02d}",
+                        parent_run_id=context.get("best_parent_run_id"),
+                        target_layer="quantization",
+                        change_summary=f"Random sample p={p} l={ln} v={vec} a={arch} b={banks} sp={sp_mode}",
+                        expected_tradeoff="Uniform random exploration baseline",
+                        target_files=["benchmarks/baseline/config.json"],
+                        stage_to_run="proxy",
+                        config_delta=delta,
+                    )
+            return None
+
+        if self.provider == "single_layer":
+            single_space = [
+                {"precision_bits": 4, "num_lanes": ln, "vec_len": vec, "arch_sel": arch, "sram_banks": 1, "sparsity_mode": "dense", "sparsity_ratio": 0.0}
+                for arch in (0, 1, 2)
+                for ln in (4, 8)
+                for vec in (8, 16)
+            ]
+            for delta in single_space:
+                if json.dumps(delta, sort_keys=True) not in tried_keys:
+                    return PlannerProposal(
+                        hypothesis_id=f"single_iter_{step_index:02d}",
+                        parent_run_id=context.get("best_parent_run_id"),
+                        target_layer="tile_rtl",
+                        change_summary=f"Single-layer tile sweep l={delta['num_lanes']} v={delta['vec_len']} a={delta['arch_sel']}",
+                        expected_tradeoff="Compute-only sweep baseline (no quantization/banking)",
+                        target_files=["benchmarks/baseline/config.json"],
+                        stage_to_run="proxy",
+                        config_delta=delta,
+                    )
+            return None
+
         if self.provider == "heuristic":
             parent_id = context.get("best_parent_run_id")
             for cand in _HEURISTIC_CANDIDATES:
@@ -250,7 +335,7 @@ class LLMClient:
         raise RuntimeError(f"Planner failed schema validation after retries: {last_err}")
 
     def critique(self, evidence: dict[str, Any]) -> CriticDecision:
-        if self.provider == "heuristic":
+        if self.provider in ("heuristic", "random", "single_layer"):
             status = evidence["stage1_status"]
             promote = bool(evidence.get("gate_decision", {}).get("promote"))
             if not evidence.get("guardrail_passed", True):
