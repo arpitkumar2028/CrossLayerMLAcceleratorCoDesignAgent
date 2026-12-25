@@ -1,10 +1,9 @@
-"""Phase-3 OpenLane 2 config generator with deterministic macro-floorplan guardrails.
+"""OpenLane 2 config generator with deterministic macro-floorplan guardrails.
 
-Generates standalone OpenLane 2 `config.json` files for:
-- `accel_tile_wb` (parameterized compute tile)
-- `accel_sram_bank_wb` (Wishbone B4 wrapper instantiating real `sky130_sram_1kbyte_1rw1r_32x256_8` macros)
-
-Checks `policies.guardrails.check_macro_floorplan()` BEFORE emitting any macro config.
+Supports:
+- `accel_tile_wb`      : parameterized compute tile
+- `accel_sram_bank_wb` : Wishbone B4 banked OpenRAM wrapper
+- `accel_top_wb`       : unified compute tile + banked OpenRAM macros
 """
 
 from __future__ import annotations
@@ -26,8 +25,9 @@ def load_macro_manifest(manifest_path: Path = DEFAULT_MANIFEST) -> dict[str, Any
     return json.loads(manifest_path.read_text(encoding="utf-8"))
 
 
-def _macro_instance_name(index: int) -> str:
-    return "u_sram_0" if index == 0 else f"g_b{index}.u_sram_{index}"
+def _macro_instance_name(index: int, *, design: str) -> str:
+    local = "u_sram_0" if index == 0 else f"g_b{index}.u_sram_{index}"
+    return f"u_sram.{local}" if design == "accel_top_wb" else local
 
 
 def build_openlane_config(
@@ -42,7 +42,7 @@ def build_openlane_config(
     fp_core_util: int = 45,
     macro_name: str | None = None,
     macro_count: int = 0,
-    min_channel_um: float = 30.0,
+    min_channel_um: float = 80.0,
     max_macro_utilization: float = 0.65,
     required_min_channel_um: float = 20.0,
     pdk_root: Path | None = None,
@@ -50,7 +50,7 @@ def build_openlane_config(
     manifest_path: Path = DEFAULT_MANIFEST,
 ) -> tuple[dict[str, Any], dict[str, Any]]:
     """Build an OpenLane 2 config dict and its macro-floorplan guardrail report."""
-    if design not in ("accel_tile_wb", "accel_sram_bank_wb"):
+    if design not in ("accel_tile_wb", "accel_sram_bank_wb", "accel_top_wb"):
         raise ValueError(f"Unsupported design '{design}'")
 
     root = repo_root.resolve()
@@ -61,6 +61,24 @@ def build_openlane_config(
             macro_name = "sky130_sram_1kbyte_1rw1r_32x256_8"
             macro_count = banks
         synth_params = [f"SRAM_BANKS={banks}"]
+    elif design == "accel_top_wb":
+        rtl_files = [
+            str(root / "benchmarks" / "rtl" / "accel_mac_unit.v"),
+            str(root / "benchmarks" / "rtl" / "accel_tile_wb.v"),
+            str(root / "benchmarks" / "rtl" / "accel_sram_bank_wb.v"),
+            str(root / "benchmarks" / "rtl" / "accel_top_wb.v"),
+        ]
+        banks = max(1, macro_count) if macro_count else 2
+        if not macro_name:
+            macro_name = "sky130_sram_1kbyte_1rw1r_32x256_8"
+            macro_count = banks
+        synth_params = [
+            f"PRECISION_BITS={precision}",
+            f"NUM_LANES={lanes}",
+            f"VEC_LEN={vec_len}",
+            f"ARCH_SEL={arch}",
+            f"SRAM_BANKS={banks}",
+        ]
     else:
         rtl_files = [
             str(root / "benchmarks" / "rtl" / "accel_mac_unit.v"),
@@ -99,8 +117,9 @@ def build_openlane_config(
         h_um = float(meta["height_um"])
         total_macro_area = float(meta["area_um2"]) * macro_count
 
+        extra_h = 340.0 if design == "accel_top_wb" else 260.0
         die_w = math.ceil(macro_count * w_um + (macro_count + 1) * min_channel_um + 200.0)
-        die_h = math.ceil(h_um + 2.0 * min_channel_um + 260.0)
+        die_h = math.ceil(h_um + 2.0 * min_channel_um + extra_h)
         die_area = float(die_w * die_h)
 
         fp_report = check_macro_floorplan(
@@ -114,30 +133,34 @@ def build_openlane_config(
         guardrail_dict = fp_report.to_dict()
 
         instances = {
-            _macro_instance_name(i): {
+            _macro_instance_name(i, design=design): {
                 "location": [round(100.0 + min_channel_um + i * (w_um + min_channel_um), 2), round(130.0 + min_channel_um, 2)],
                 "orientation": "N",
             }
             for i in range(macro_count)
         }
+        macro_def: dict[str, Any] = {
+            "instances": instances,
+            "gds": [str(pdk_base / meta["gds"])],
+            "lef": [str(pdk_base / meta["lef"])],
+            "nl": [str(pdk_base / meta["verilog"])],
+            "lib": {"*": [str(pdk_base / meta["lib"])]},
+        }
+        if meta.get("spice"):
+            macro_def["spice"] = [str(pdk_base / meta["spice"])]
+
         cfg["FP_SIZING"] = "absolute"
         cfg["DIE_AREA"] = [0, 0, die_w, die_h]
         cfg["PDN_MACRO_CONNECTIONS"] = [
             f"{inst_name} VPWR VGND vccd1 vssd1" for inst_name in instances
         ]
-        lib_file = str(pdk_base / meta["lib"])
-        cfg["MACROS"] = {
-            macro_name: {
-                "instances": instances,
-                "gds": [str(pdk_base / meta["gds"])],
-                "lef": [str(pdk_base / meta["lef"])],
-                "nl": [str(pdk_base / meta["verilog"])],
-                "lib": {"*": [lib_file]},
-            }
-        }
-        # OpenRAM macros on Sky130 need clean power-pin macro connections & relaxed
-        # macro halo / PDN vertical layer checks.
+        cfg["MACROS"] = {macro_name: macro_def}
         cfg["FP_PDN_MULTILAYER"] = True
+        cfg["MAGIC_LEF_WRITE_USE_GDS"] = False
+        cfg["MAGIC_MACRO_STD_CELL_SOURCE"] = "macro"
+        if meta.get("maglef"):
+            cfg["CELL_MAGLEFS"] = [str(pdk_base / meta["maglef"])]
+        # Clean DRC/LVS always kept enabled
         cfg["RUN_LVS"] = True
         cfg["RUN_MAGIC_DRC"] = True
         cfg["RUN_KLAYOUT_DRC"] = True
@@ -149,16 +172,16 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Generate gated OpenLane 2 config.json.")
     parser.add_argument("--out", required=True, help="Output config.json path")
     parser.add_argument("--repo-root", default=str(Path(__file__).resolve().parents[1]))
-    parser.add_argument("--design", choices=("accel_tile_wb", "accel_sram_bank_wb"), default="accel_tile_wb")
+    parser.add_argument("--design", choices=("accel_tile_wb", "accel_sram_bank_wb", "accel_top_wb"), default="accel_tile_wb")
     parser.add_argument("--precision", type=int, choices=(1, 4, 8), default=4)
     parser.add_argument("--lanes", type=int, default=8)
     parser.add_argument("--vec-len", type=int, default=16)
     parser.add_argument("--arch", type=int, choices=(0, 1, 2), default=1)
     parser.add_argument("--clock-period", type=float, default=15.0)
     parser.add_argument("--fp-core-util", type=int, default=45)
-    parser.add_argument("--macro", default=None, help="Optional OpenRAM macro name from sky130_sram_manifest.json")
+    parser.add_argument("--macro", default=None)
     parser.add_argument("--macro-count", type=int, default=0)
-    parser.add_argument("--min-channel-um", type=float, default=30.0)
+    parser.add_argument("--min-channel-um", type=float, default=80.0)
     args = parser.parse_args(argv)
 
     cfg, report = build_openlane_config(

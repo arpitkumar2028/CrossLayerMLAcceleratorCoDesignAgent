@@ -28,6 +28,24 @@ def test_openlane_config_macro_channel_guardrail():
     assert "PDN_MACRO_CONNECTIONS" in cfg_ok
     assert len(cfg_ok["MACROS"]["sky130_sram_1kbyte_1rw1r_32x256_8"]["instances"]) == 2
     assert len(cfg_ok["PDN_MACRO_CONNECTIONS"]) == 2
+    assert "spice" in cfg_ok["MACROS"]["sky130_sram_1kbyte_1rw1r_32x256_8"]
+    assert cfg_ok["MAGIC_LEF_WRITE_USE_GDS"] is False
+    assert "CELL_MAGLEFS" in cfg_ok
+
+    cfg_top, rep_top = build_openlane_config(
+        repo_root=Path("."),
+        design="accel_top_wb",
+        precision=1,
+        lanes=4,
+        vec_len=8,
+        arch=1,
+        macro_name="sky130_sram_1kbyte_1rw1r_32x256_8",
+        macro_count=2,
+        min_channel_um=80.0,
+    )
+    assert rep_top["passed"] is True
+    assert cfg_top["DESIGN_NAME"] == "accel_top_wb"
+    assert "u_sram.u_sram_0" in cfg_top["MACROS"]["sky130_sram_1kbyte_1rw1r_32x256_8"]["instances"]
 
     _, rep_bad = build_openlane_config(
         repo_root=Path("."),

@@ -46,3 +46,5 @@ def test_compute_correlation_detects_rank_inversion():
     assert stats["sample_count"] == 3
     assert stats["area_spearman_rho"] == pytest.approx(0.5)
     assert stats["area_mape_pct"] is not None
+    assert stats["low_n_warning"] is True
+    assert isinstance(stats["area_mape_ci95"], list) and len(stats["area_mape_ci95"]) == 2

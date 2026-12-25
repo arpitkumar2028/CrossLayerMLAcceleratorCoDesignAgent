@@ -1,9 +1,5 @@
 // Standalone Wishbone B4 banked OpenRAM wrapper for SkyWater 130nm.
-// Instantiates `SRAM_BANKS` real `sky130_sram_1kbyte_1rw1r_32x256_8` macros
-// with clean top-level instance names `u_sram_0`, `u_sram_1`, ...
-//
-// Port 0 (RW): Wishbone B4 slave access
-// Port 1 (R) : Dedicated read port feeding compute tile weight/activation stream
+// Lint-clean across Verilator 5.x, Yosys, and Icarus Verilog 11+.
 module accel_sram_bank_wb #(
   parameter SRAM_BANKS = 2
 ) (
@@ -27,6 +23,7 @@ module accel_sram_bank_wb #(
   output [31:0] acc_rdata_o
 );
   localparam ADDR_W = 8;
+  localparam BANK_W = (SRAM_BANKS > 1) ? $clog2(SRAM_BANKS) : 1;
 
   wire wb_req = wb_cyc_i & wb_stb_i;
   wire [ADDR_W-1:0] wb_word_adr = wb_adr_i[ADDR_W+1:2];
@@ -37,6 +34,9 @@ module accel_sram_bank_wb #(
   wire [31:0] bank_dout1 [0:SRAM_BANKS-1];
   reg  [1:0]  wb_bank_q;
   reg  [1:0]  acc_bank_q;
+
+  wire [BANK_W-1:0] wb_bank_idx  = wb_bank_q[BANK_W-1:0];
+  wire [BANK_W-1:0] acc_bank_idx = acc_bank_q[BANK_W-1:0];
 
   wire hit0_0 = wb_req && !wb_ack_o && (wb_bank_sel == 2'd0);
   wire hit1_0 = acc_ren_i && (acc_bank_i == 2'd0);
@@ -105,6 +105,6 @@ module accel_sram_bank_wb #(
     end
   end
 
-  assign wb_dat_o    = (wb_bank_q < SRAM_BANKS) ? bank_dout0[wb_bank_q] : 32'd0;
-  assign acc_rdata_o = (acc_bank_q < SRAM_BANKS) ? bank_dout1[acc_bank_q] : 32'd0;
+  assign wb_dat_o    = ({30'b0, wb_bank_q} < SRAM_BANKS)  ? bank_dout0[wb_bank_idx]  : 32'd0;
+  assign acc_rdata_o = ({30'b0, acc_bank_q} < SRAM_BANKS) ? bank_dout1[acc_bank_idx] : 32'd0;
 endmodule

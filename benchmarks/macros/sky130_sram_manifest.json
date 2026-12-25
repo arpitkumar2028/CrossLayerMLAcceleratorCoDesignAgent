@@ -14,7 +14,9 @@
       "lef": "libs.ref/sky130_sram_macros/lef/sky130_sram_1kbyte_1rw1r_32x256_8.lef",
       "lib": "libs.ref/sky130_sram_macros/lib/sky130_sram_1kbyte_1rw1r_32x256_8_TT_1p8V_25C.lib",
       "gds": "libs.ref/sky130_sram_macros/gds/sky130_sram_1kbyte_1rw1r_32x256_8.gds",
-      "verilog": "libs.ref/sky130_sram_macros/verilog/sky130_sram_1kbyte_1rw1r_32x256_8.v"
+      "verilog": "libs.ref/sky130_sram_macros/verilog/sky130_sram_1kbyte_1rw1r_32x256_8.v",
+      "spice": "libs.ref/sky130_sram_macros/spice/sky130_sram_1kbyte_1rw1r_32x256_8.spice",
+      "maglef": "libs.ref/sky130_sram_macros/maglef/sky130_sram_1kbyte_1rw1r_32x256_8.mag"
     },
     "sky130_sram_1kbyte_1rw1r_8x1024_8": {
       "capacity_bytes": 1024,
@@ -27,7 +29,9 @@
       "lef": "libs.ref/sky130_sram_macros/lef/sky130_sram_1kbyte_1rw1r_8x1024_8.lef",
       "lib": "libs.ref/sky130_sram_macros/lib/sky130_sram_1kbyte_1rw1r_8x1024_8_TT_1p8V_25C.lib",
       "gds": "libs.ref/sky130_sram_macros/gds/sky130_sram_1kbyte_1rw1r_8x1024_8.gds",
-      "verilog": "libs.ref/sky130_sram_macros/verilog/sky130_sram_1kbyte_1rw1r_8x1024_8.v"
+      "verilog": "libs.ref/sky130_sram_macros/verilog/sky130_sram_1kbyte_1rw1r_8x1024_8.v",
+      "spice": "libs.ref/sky130_sram_macros/spice/sky130_sram_1kbyte_1rw1r_8x1024_8.spice",
+      "maglef": "libs.ref/sky130_sram_macros/maglef/sky130_sram_1kbyte_1rw1r_8x1024_8.mag"
     },
     "sky130_sram_2kbyte_1rw1r_32x512_8": {
       "capacity_bytes": 2048,
@@ -40,7 +44,9 @@
       "lef": "libs.ref/sky130_sram_macros/lef/sky130_sram_2kbyte_1rw1r_32x512_8.lef",
       "lib": "libs.ref/sky130_sram_macros/lib/sky130_sram_2kbyte_1rw1r_32x512_8_TT_1p8V_25C.lib",
       "gds": "libs.ref/sky130_sram_macros/gds/sky130_sram_2kbyte_1rw1r_32x512_8.gds",
-      "verilog": "libs.ref/sky130_sram_macros/verilog/sky130_sram_2kbyte_1rw1r_32x512_8.v"
+      "verilog": "libs.ref/sky130_sram_macros/verilog/sky130_sram_2kbyte_1rw1r_32x512_8.v",
+      "spice": "libs.ref/sky130_sram_macros/spice/sky130_sram_2kbyte_1rw1r_32x512_8.spice",
+      "maglef": "libs.ref/sky130_sram_macros/maglef/sky130_sram_2kbyte_1rw1r_32x512_8.mag"
     },
     "sram_1rw1r_32_256_8_sky130": {
       "capacity_bytes": 1024,
@@ -53,7 +59,9 @@
       "lef": "libs.ref/sky130_sram_macros/lef/sram_1rw1r_32_256_8_sky130.lef",
       "lib": "libs.ref/sky130_sram_macros/lib/sram_1rw1r_32_256_8_sky130_TT_1p8V_25C.lib",
       "gds": "libs.ref/sky130_sram_macros/gds/sram_1rw1r_32_256_8_sky130.gds",
-      "verilog": "libs.ref/sky130_sram_macros/verilog/sram_1rw1r_32_256_8_sky130.v"
+      "verilog": "libs.ref/sky130_sram_macros/verilog/sram_1rw1r_32_256_8_sky130.v",
+      "spice": "libs.ref/sky130_sram_macros/spice/sram_1rw1r_32_256_8_sky130.spice",
+      "maglef": "libs.ref/sky130_sram_macros/maglef/sram_1rw1r_32_256_8_sky130.mag"
     }
   }
 }

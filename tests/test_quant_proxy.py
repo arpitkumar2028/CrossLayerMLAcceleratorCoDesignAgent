@@ -10,6 +10,8 @@ def test_quant_proxy_deterministic_and_precision_ordered():
     r_int8_repeat = evaluate_quantization(precision_bits=8)
 
     assert r_int8 == r_int8_repeat
+    assert r_int8["quant_benchmark"] == "uci_digits_10class_v1"
+    assert r_int8["test_samples"] == 450
     assert 0.0 <= r_bnn["quant_accuracy"] <= 1.0
     assert r_int8["quant_accuracy"] >= r_bnn["quant_accuracy"]
     assert r_int4["measured_sparsity"] >= 0.0

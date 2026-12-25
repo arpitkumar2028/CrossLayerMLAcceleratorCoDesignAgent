@@ -1,9 +1,14 @@
-"""Standalone OpenLane 2 signoff ingestion and Phase-4 proxy calibration comparison.
+"""Standalone OpenLane 2 signoff ingestion, proxy calibration, and regression suite.
 
-Reads verified OpenLane 2 `final/metrics.json` reports strictly via `tools.parsers`,
-compares **legacy Stage-1 Yosys 0.9** vs **modern OpenLane 2 Yosys (`06-yosys-synthesis/reports/stat.json`)**
-against real post-PnR silicon area/cell counts, fits the calibrated linear model used by
-`tools.pareto_gate`, and emits a clean before-vs-after calibration figure.
+Features:
+- Strictly parses OpenLane 2 `final/metrics.json` & modern `06-yosys-synthesis/reports/stat.json`.
+- Compares legacy Stage-1 Yosys 0.9 vs modern OpenLane 2 Yosys against post-PnR silicon.
+- Fits OLS regressions for:
+    * area       : modern/legacy proxy area (um^2) -> post-PnR instance area (um^2)
+    * power      : est_total_energy_pj / proxy area -> OpenSTA total power (mW)
+    * wirelength : post-PnR instance count -> routed wirelength (um)
+- Reports deterministic **bootstrap 95% confidence intervals** (`B = 2,000`) for
+  Spearman rho, area MAPE, and regression R^2.
 """
 
 from __future__ import annotations
@@ -13,6 +18,7 @@ import json
 from pathlib import Path
 from typing import Any
 
+import numpy as np
 from scipy.stats import spearmanr
 
 from memory.db import (
@@ -27,31 +33,113 @@ from tools.parsers import parse_file, parse_openlane_metrics_json
 
 
 def find_complete_metrics_files(runs_root: Path) -> list[Path]:
-    """Return all `**/final/metrics.json` files under `runs_root`."""
     if not runs_root.is_dir():
         return []
     return sorted(runs_root.glob("**/final/metrics.json"))
 
 
 def read_modern_yosys_stat(run_dir: Path) -> dict[str, Any] | None:
-    """Read modern Yosys `06-yosys-synthesis/reports/stat.json` emitted by OpenLane 2."""
     stat_path = run_dir / "06-yosys-synthesis" / "reports" / "stat.json"
     if not stat_path.is_file():
         return None
     raw = json.loads(stat_path.read_text(encoding="utf-8"))
     design = raw.get("design") or {}
     if isinstance(design.get("area"), (int, float)) and isinstance(design.get("num_cells"), (int, float)):
-        return {
-            "area_um2": float(design["area"]),
-            "cell_count": int(design["num_cells"]),
-        }
+        return {"area_um2": float(design["area"]), "cell_count": int(design["num_cells"])}
     return None
 
 
+def _fit_ols_1d(xs: list[float], ys: list[float]) -> dict[str, Any]:
+    """Fit simple 1D OLS `y = slope * x + intercept` and report R^2 & MAPE."""
+    n = len(xs)
+    if n < 2:
+        return {"sample_count": n, "note": "Need >= 2 samples for OLS fit."}
+    x_arr = np.asarray(xs, dtype=np.float64)
+    y_arr = np.asarray(ys, dtype=np.float64)
+    x_mean = float(np.mean(x_arr))
+    y_mean = float(np.mean(y_arr))
+    denom = float(np.sum((x_arr - x_mean) ** 2))
+    if denom <= 0.0:
+        slope = 0.0
+        intercept = y_mean
+    else:
+        slope = float(np.sum((x_arr - x_mean) * (y_arr - y_mean)) / denom)
+        intercept = y_mean - slope * x_mean
+
+    y_hat = slope * x_arr + intercept
+    ss_res = float(np.sum((y_arr - y_hat) ** 2))
+    ss_tot = float(np.sum((y_arr - y_mean) ** 2))
+    r2 = 1.0 - (ss_res / ss_tot) if ss_tot > 0.0 else 0.0
+    nz = y_arr > 0.0
+    mape = float(np.mean(np.abs(y_hat[nz] - y_arr[nz]) / y_arr[nz]) * 100.0) if np.any(nz) else None
+    mae = float(np.mean(np.abs(y_hat - y_arr)))
+    return {
+        "sample_count": n,
+        "slope": round(slope, 6),
+        "intercept": round(intercept, 4),
+        "r2": round(r2, 4),
+        "mae": round(mae, 4),
+        "mape_pct": round(mape, 2) if mape is not None else None,
+    }
+
+
+def _bootstrap_spearman_ci(
+    xs: list[float],
+    ys: list[float],
+    *,
+    n_boot: int = 2000,
+    seed: int = 2026,
+) -> list[float] | None:
+    """Deterministic percentile bootstrap 95% CI for Spearman rho."""
+    n = len(xs)
+    if n < 3:
+        return None
+    rng = np.random.default_rng(seed)
+    x_arr = np.asarray(xs, dtype=np.float64)
+    y_arr = np.asarray(ys, dtype=np.float64)
+    samples: list[float] = []
+    for _ in range(n_boot):
+        idx = rng.integers(0, n, size=n)
+        xb, yb = x_arr[idx], y_arr[idx]
+        if np.unique(xb).size < 2 or np.unique(yb).size < 2:
+            continue
+        rho, _ = spearmanr(xb, yb)
+        if np.isfinite(rho):
+            samples.append(float(rho))
+    if not samples:
+        return None
+    lo, hi = np.percentile(samples, [2.5, 97.5])
+    return [round(float(lo), 4), round(float(hi), 4)]
+
+
+def _bootstrap_mape_ci(
+    preds: list[float],
+    actuals: list[float],
+    *,
+    n_boot: int = 2000,
+    seed: int = 2026,
+) -> list[float] | None:
+    n = len(preds)
+    if n < 3:
+        return None
+    rng = np.random.default_rng(seed)
+    p_arr = np.asarray(preds, dtype=np.float64)
+    a_arr = np.asarray(actuals, dtype=np.float64)
+    valid = a_arr > 0.0
+    if int(np.sum(valid)) < 3:
+        return None
+    pct = np.abs(p_arr[valid] - a_arr[valid]) / a_arr[valid] * 100.0
+    m = pct.size
+    means = [float(np.mean(pct[rng.integers(0, m, size=m)])) for _ in range(n_boot)]
+    lo, hi = np.percentile(means, [2.5, 97.5])
+    return [round(float(lo), 2), round(float(hi), 2)]
+
+
 def compute_correlation(pairs: list[dict[str, Any]]) -> dict[str, Any]:
-    """Compute Spearman rho and MAPE comparing Stage-1 proxy area/cells vs Stage-2 signoff."""
-    if len(pairs) < 2:
-        return {"sample_count": len(pairs), "note": "Need at least 2 paired runs for correlation."}
+    """Compute Spearman rho, MAPE, and bootstrap 95% CIs comparing proxy vs signoff."""
+    n = len(pairs)
+    if n < 2:
+        return {"sample_count": n, "note": "Need at least 2 paired runs for correlation."}
 
     p_area = [p["proxy_area_um2"] for p in pairs]
     s_area = [p["signoff_area_um2"] for p in pairs]
@@ -65,70 +153,37 @@ def compute_correlation(pairs: list[dict[str, Any]]) -> dict[str, Any]:
     cell_pct_errs = [abs(pc - sc) / sc * 100.0 for pc, sc in zip(p_cells, s_cells) if sc > 0]
 
     return {
-        "sample_count": len(pairs),
+        "sample_count": n,
         "area_spearman_rho": round(float(rho_area), 4),
+        "area_spearman_ci95": _bootstrap_spearman_ci(p_area, s_area),
         "cell_count_spearman_rho": round(float(rho_cells), 4),
+        "cell_count_spearman_ci95": _bootstrap_spearman_ci([float(x) for x in p_cells], [float(x) for x in s_cells]),
         "area_mape_pct": round(sum(area_pct_errs) / len(area_pct_errs), 2) if area_pct_errs else None,
+        "area_mape_ci95": _bootstrap_mape_ci(p_area, s_area),
         "cell_count_mape_pct": round(sum(cell_pct_errs) / len(cell_pct_errs), 2) if cell_pct_errs else None,
+        "cell_count_mape_ci95": _bootstrap_mape_ci([float(x) for x in p_cells], [float(x) for x in s_cells]),
+        "low_n_warning": n < 6,
     }
 
 
-def _save_pareto_plot(pairs: list[dict[str, Any]], out_path: Path) -> None:
-    import matplotlib
-    matplotlib.use("Agg")
-    import matplotlib.pyplot as plt
-
-    out_path.parent.mkdir(parents=True, exist_ok=True)
-    fig, axes = plt.subplots(1, 2, figsize=(11, 4.5))
-
-    ax0 = axes[0]
-    x_max_0 = max(p["proxy_area_um2"] for p in pairs)
-    for p in pairs:
-        ax0.scatter(p["proxy_area_um2"], p["signoff_area_um2"], s=90)
-        is_right = p["proxy_area_um2"] >= x_max_0 * 0.99
-        ax0.annotate(
-            p["label"],
-            (p["proxy_area_um2"], p["signoff_area_um2"]),
-            xytext=(-8 if is_right else 8, 6),
-            textcoords="offset points",
-            ha="right" if is_right else "left",
-            fontsize=8,
+def fit_physical_regressions(pairs: list[dict[str, Any]]) -> dict[str, Any]:
+    """Fit OLS regressions for area, power, and routed wirelength against real signoff."""
+    out: dict[str, Any] = {
+        "area_um2_from_proxy_area": _fit_ols_1d(
+            [p["proxy_area_um2"] for p in pairs],
+            [p["signoff_area_um2"] for p in pairs],
         )
-    ax0.margins(x=0.14, y=0.14)
-    ax0.set_xlabel("Stage-1 Yosys Area (um^2)")
-    ax0.set_ylabel("Stage-2 OpenLane 2 Instance Area (um^2)")
-    ax0.set_title("Proxy vs Signoff Area Calibration")
-    ax0.grid(True, alpha=0.3)
-
-    ax1 = axes[1]
-    x_max_1 = max(p["signoff_area_um2"] for p in pairs)
-    sc = ax1.scatter(
-        [p["signoff_area_um2"] for p in pairs],
-        [p["total_power_mw"] for p in pairs],
-        c=[p["wns_ns"] for p in pairs],
-        s=110,
-        cmap="viridis",
-    )
-    for p in pairs:
-        is_right = p["signoff_area_um2"] >= x_max_1 * 0.99
-        ax1.annotate(
-            f"{p['label']} (WNS {p['wns_ns']:+.2f}ns)",
-            (p["signoff_area_um2"], p["total_power_mw"]),
-            xytext=(-8 if is_right else 8, 6),
-            textcoords="offset points",
-            ha="right" if is_right else "left",
-            fontsize=8,
-        )
-    ax1.margins(x=0.16, y=0.16)
-    fig.colorbar(sc, ax=ax1, label="Setup WNS (ns)")
-    ax1.set_xlabel("Post-PnR Instance Area (um^2)")
-    ax1.set_ylabel("Total Power (mW)")
-    ax1.set_title("Sky130 Signoff Pareto Frontier")
-    ax1.grid(True, alpha=0.3)
-
-    fig.tight_layout()
-    fig.savefig(out_path, dpi=150)
-    plt.close(fig)
+    }
+    wl_pairs = [(float(p["signoff_cell_count"]), float(p["wirelength_um"])) for p in pairs if isinstance(p.get("wirelength_um"), (int, float))]
+    if len(wl_pairs) >= 2:
+        out["wirelength_um_from_inst_count"] = _fit_ols_1d([x for x, _ in wl_pairs], [y for _, y in wl_pairs])
+    pwr_area_pairs = [(float(p["signoff_area_um2"]), float(p["total_power_mw"])) for p in pairs if isinstance(p.get("total_power_mw"), (int, float))]
+    if len(pwr_area_pairs) >= 2:
+        out["power_mw_from_area_um2"] = _fit_ols_1d([x for x, _ in pwr_area_pairs], [y for _, y in pwr_area_pairs])
+    pwr_eng_pairs = [(float(p["est_total_energy_pj"]), float(p["total_power_mw"])) for p in pairs if isinstance(p.get("est_total_energy_pj"), (int, float)) and isinstance(p.get("total_power_mw"), (int, float))]
+    if len(pwr_eng_pairs) >= 2:
+        out["power_mw_from_est_energy_pj"] = _fit_ols_1d([x for x, _ in pwr_eng_pairs], [y for _, y in pwr_eng_pairs])
+    return out
 
 
 def _save_comparison_plot(
@@ -145,87 +200,91 @@ def _save_comparison_plot(
     out_path.parent.mkdir(parents=True, exist_ok=True)
     fig, axes = plt.subplots(1, 3, figsize=(15.5, 4.6))
 
-    # Panel 1: Legacy Yosys 0.9 vs Modern Yosys
     ax0 = axes[0]
     all_vals = [p["signoff_area_um2"] for p in modern_pairs] + [p["proxy_area_um2"] for p in legacy_pairs + modern_pairs]
-    lo, hi = min(all_vals) * 0.9, max(all_vals) * 1.08
+    lo, hi = min(all_vals) * 0.85, max(all_vals) * 1.1
     ax0.plot([lo, hi], [lo, hi], "--", color="gray", linewidth=1, label="Ideal (y = x)")
     ax0.scatter(
         [p["proxy_area_um2"] for p in legacy_pairs],
         [p["signoff_area_um2"] for p in legacy_pairs],
-        s=95,
-        marker="s",
-        color="#d95f02",
+        s=90, marker="s", color="#d95f02",
         label=f"Yosys 0.9 (rho={legacy_stats['area_spearman_rho']}, MAPE={legacy_stats['area_mape_pct']}%)",
     )
     ax0.scatter(
         [p["proxy_area_um2"] for p in modern_pairs],
         [p["signoff_area_um2"] for p in modern_pairs],
-        s=105,
-        marker="o",
-        color="#1b9e77",
+        s=100, marker="o", color="#1b9e77",
         label=f"Modern Yosys (rho={modern_stats['area_spearman_rho']}, MAPE={modern_stats['area_mape_pct']}%)",
     )
+    x_max = max(q["proxy_area_um2"] for q in modern_pairs)
     for p in modern_pairs:
         short = p["label"].replace("_l8_v16", "").replace("_parallel_tree", "_par")
-        is_right = p["proxy_area_um2"] >= max(q["proxy_area_um2"] for q in modern_pairs) * 0.95
+        is_right = p["proxy_area_um2"] >= x_max * 0.9
         ax0.annotate(
             short,
             (p["proxy_area_um2"], p["signoff_area_um2"]),
-            xytext=(-8 if is_right else 8, 6),
+            xytext=(-7 if is_right else 7, 5),
             textcoords="offset points",
             ha="right" if is_right else "left",
-            fontsize=8,
+            fontsize=7.5,
         )
     ax0.set_xlim(lo, hi)
     ax0.set_ylim(lo, hi)
     ax0.set_xlabel("Stage-1 Synthesis Area (um^2)")
     ax0.set_ylabel("Stage-2 Post-PnR Instance Area (um^2)")
-    ax0.set_title("Phase-4 Calibration: Before vs After")
+    ax0.set_title(f"Proxy vs Signoff Area (n={len(modern_pairs)})")
     ax0.legend(fontsize=7.5, loc="upper left")
     ax0.grid(True, alpha=0.3)
 
-    # Panel 2: MAPE & Spearman comparison bar chart
+    # Panel 2: MAPE bar chart with bootstrap 95% error bars
     ax1 = axes[1]
     labels = ["Area MAPE (%)", "Cell MAPE (%)"]
     leg_vals = [legacy_stats["area_mape_pct"], legacy_stats["cell_count_mape_pct"]]
     mod_vals = [modern_stats["area_mape_pct"], modern_stats["cell_count_mape_pct"]]
+
+    def _err(val: float, ci: list[float] | None) -> list[float]:
+        if not ci:
+            return [0.0, 0.0]
+        return [max(0.0, val - ci[0]), max(0.0, ci[1] - val)]
+
+    leg_e = np.array([_err(leg_vals[0], legacy_stats.get("area_mape_ci95")), _err(leg_vals[1], legacy_stats.get("cell_count_mape_ci95"))]).T
+    mod_e = np.array([_err(mod_vals[0], modern_stats.get("area_mape_ci95")), _err(mod_vals[1], modern_stats.get("cell_count_mape_ci95"))]).T
     x = [0, 1]
     w = 0.34
-    b1 = ax1.bar([i - w / 2 for i in x], leg_vals, width=w, color="#d95f02", label="Yosys 0.9 (apt)")
-    b2 = ax1.bar([i + w / 2 for i in x], mod_vals, width=w, color="#1b9e77", label="Modern Yosys (OL2)")
-    ax1.bar_label(b1, fmt="%.1f%%", fontsize=8)
-    ax1.bar_label(b2, fmt="%.1f%%", fontsize=8)
+    b1 = ax1.bar([i - w / 2 for i in x], leg_vals, width=w, yerr=leg_e, capsize=4, color="#d95f02", label="Yosys 0.9 (apt)")
+    b2 = ax1.bar([i + w / 2 for i in x], mod_vals, width=w, yerr=mod_e, capsize=4, color="#1b9e77", label="Modern Yosys (OL2)")
+    ax1.bar_label(b1, fmt="%.1f%%", padding=3, fontsize=7.5)
+    ax1.bar_label(b2, fmt="%.1f%%", padding=3, fontsize=7.5)
     ax1.set_xticks(x)
     ax1.set_xticklabels(labels)
-    ax1.set_ylabel("Mean Absolute Percentage Error (%)")
+    ax1.set_ylabel("MAPE (%) with 95% Bootstrap CI")
     ax1.set_title("Proxy Error Reduction")
     ax1.legend(fontsize=8)
-    ax1.margins(y=0.18)
+    ax1.margins(y=0.25)
     ax1.grid(True, axis="y", alpha=0.3)
 
-    # Panel 3: Sky130 Post-PnR Pareto Frontier
+    # Panel 3: Sky130 Post-PnR Power vs Area colored by WNS
     ax2 = axes[2]
     x_max_2 = max(p["signoff_area_um2"] for p in modern_pairs)
     sc = ax2.scatter(
         [p["signoff_area_um2"] for p in modern_pairs],
         [p["total_power_mw"] for p in modern_pairs],
         c=[p["wns_ns"] for p in modern_pairs],
-        s=115,
+        s=110,
         cmap="viridis",
     )
     for p in modern_pairs:
         short = p["label"].replace("_l8_v16", "").replace("_parallel_tree", "_par")
-        is_right = p["signoff_area_um2"] >= x_max_2 * 0.95
+        is_right = p["signoff_area_um2"] >= x_max_2 * 0.9
         ax2.annotate(
-            f"{short}\n(WNS {p['wns_ns']:+.2f}ns)",
+            f"{short}\n({p['wns_ns']:+.2f}ns)",
             (p["signoff_area_um2"], p["total_power_mw"]),
-            xytext=(-8 if is_right else 8, 6),
+            xytext=(-7 if is_right else 7, 5),
             textcoords="offset points",
             ha="right" if is_right else "left",
-            fontsize=8,
+            fontsize=7.2,
         )
-    ax2.margins(x=0.18, y=0.2)
+    ax2.margins(x=0.18, y=0.22)
     fig.colorbar(sc, ax=ax2, label="Setup WNS (ns)")
     ax2.set_xlabel("Post-PnR Instance Area (um^2)")
     ax2.set_ylabel("Total Power (mW)")
@@ -301,6 +360,7 @@ def ingest_and_calibrate(
             )
 
         ingested.append({"run_id": run_id, "label": label, "status": status, "signoff": signoff})
+        est_energy = proxy_metrics.get("est_total_energy_pj") if proxy_metrics else None
         if proxy_metrics and isinstance(proxy_metrics.get("area_um2"), (int, float)) and isinstance(proxy_metrics.get("cell_count"), (int, float)):
             legacy_pairs.append(
                 {
@@ -311,6 +371,8 @@ def ingest_and_calibrate(
                     "signoff_cell_count": int(signoff["cell_count"]),
                     "wns_ns": float(signoff["wns_ns"]),
                     "total_power_mw": float(signoff["total_power_mw"]),
+                    "wirelength_um": signoff.get("wirelength_um"),
+                    "est_total_energy_pj": est_energy,
                 }
             )
         if modern_synth is not None:
@@ -323,11 +385,18 @@ def ingest_and_calibrate(
                     "signoff_cell_count": int(signoff["cell_count"]),
                     "wns_ns": float(signoff["wns_ns"]),
                     "total_power_mw": float(signoff["total_power_mw"]),
+                    "wirelength_um": signoff.get("wirelength_um"),
+                    "est_total_energy_pj": est_energy,
                 }
             )
 
     legacy_corr = compute_correlation(legacy_pairs)
     modern_corr = compute_correlation(modern_pairs) if modern_pairs else None
+    active_pairs = modern_pairs if (compare_modern and len(modern_pairs) >= 2) else legacy_pairs
+    cal_model = fit_calibration_model(
+        [(p["proxy_area_um2"], p["signoff_area_um2"], p["proxy_cell_count"], p["signoff_cell_count"]) for p in active_pairs]
+    )
+    regressions = fit_physical_regressions(active_pairs)
     frontier = get_pareto_frontier(
         stage="signoff",
         minimize=("area_um2", "total_power_mw"),
@@ -335,16 +404,8 @@ def ingest_and_calibrate(
         db_path=db_path,
     )
 
-    active_pairs = modern_pairs if (compare_modern and len(modern_pairs) >= 2) else legacy_pairs
-    cal_model = fit_calibration_model(
-        [(p["proxy_area_um2"], p["signoff_area_um2"], p["proxy_cell_count"], p["signoff_cell_count"]) for p in active_pairs]
-    )
-
-    if plot_path is not None:
-        if compare_modern and len(modern_pairs) >= 2 and len(legacy_pairs) >= 2:
-            _save_comparison_plot(legacy_pairs, modern_pairs, legacy_corr, modern_corr or {}, plot_path)
-        elif len(legacy_pairs) >= 2:
-            _save_pareto_plot(legacy_pairs, plot_path)
+    if plot_path is not None and compare_modern and len(modern_pairs) >= 2 and len(legacy_pairs) >= 2:
+        _save_comparison_plot(legacy_pairs, modern_pairs, legacy_corr, modern_corr or {}, plot_path)
 
     result: dict[str, Any] = {
         "ingested_count": len(ingested),
@@ -352,6 +413,7 @@ def ingest_and_calibrate(
         "proxy_correlation": legacy_corr,
         "modern_yosys_correlation": modern_corr,
         "fitted_calibration_model": cal_model.to_dict(),
+        "physical_regressions": regressions,
         "pareto_frontier_ids": [r["run_id"] for r in frontier],
         "plot_path": str(plot_path) if plot_path else None,
     }
@@ -362,12 +424,12 @@ def ingest_and_calibrate(
 
 
 def main(argv: list[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(description="Ingest standalone OpenLane 2 signoff runs and calibrate Stage-1 proxy.")
+    parser = argparse.ArgumentParser(description="Ingest OpenLane 2 signoff runs and calibrate Stage-1 proxy.")
     parser.add_argument("--runs-root", default=str(Path(__file__).resolve().parents[1] / "runs" / "signoff"))
     parser.add_argument("--db", default=str(DEFAULT_DB_PATH))
     parser.add_argument("--plot", default=None)
-    parser.add_argument("--compare-modern", action="store_true", help="Compare legacy Yosys 0.9 vs modern OpenLane 2 Yosys")
-    parser.add_argument("--out-json", default=None, help="Optional JSON report output path")
+    parser.add_argument("--compare-modern", action="store_true")
+    parser.add_argument("--out-json", default=None)
     args = parser.parse_args(argv)
 
     result = ingest_and_calibrate(

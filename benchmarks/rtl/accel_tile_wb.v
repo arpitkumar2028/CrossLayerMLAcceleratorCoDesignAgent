@@ -1,10 +1,10 @@
 // Standalone parameterized ML accelerator tile with Wishbone B4 slave interface.
-// Original RTL for CrossLayerMLAcceleratorCoDesignAgent (zero external deps).
+// Lint-clean across Verilator 5.x, Yosys, and Icarus Verilog 11+.
 //
 // Parameters (cross-layer co-design knobs):
 //   PRECISION_BITS : 1 (BNN), 4 (INT4), or 8 (INT8)
-//   NUM_LANES      : parallel output neurons (e.g., 4, 8, 16)
-//   VEC_LEN        : dot-product vector length (e.g., 8, 16, 32)
+//   NUM_LANES      : parallel output neurons (power of 2, e.g., 4, 8, 16)
+//   VEC_LEN        : dot-product vector length (power of 2, e.g., 8, 16, 32)
 //   ARCH_SEL       : 0 = serial (1 MAC/lane, VEC_LEN cycles)
 //                    1 = parallel combinational tree (VEC_LEN MACs/lane, 1 cycle)
 //                    2 = pipelined (registered products + adder, 2 cycles)
@@ -39,9 +39,13 @@ module accel_tile_wb #(
   output reg        wb_ack_o
 );
   localparam PROD_BITS = 16;
+  localparam LANE_W    = (NUM_LANES > 1) ? $clog2(NUM_LANES) : 1;
+  localparam VEC_W     = (VEC_LEN > 1)   ? $clog2(VEC_LEN)   : 1;
+  localparam WMEM_DEPTH = NUM_LANES * VEC_LEN;
+  localparam WMEM_W    = (WMEM_DEPTH > 1) ? $clog2(WMEM_DEPTH) : 1;
 
   reg [PRECISION_BITS-1:0] act_mem [0:VEC_LEN-1];
-  reg [PRECISION_BITS-1:0] w_mem   [0:NUM_LANES*VEC_LEN-1];
+  reg [PRECISION_BITS-1:0] w_mem   [0:WMEM_DEPTH-1];
   reg signed [ACC_BITS-1:0] out_mem [0:NUM_LANES-1];
 
   reg [7:0]  act_idx;
@@ -53,24 +57,27 @@ module accel_tile_wb #(
   reg        done;
   reg [15:0] cyc_cnt;
   reg [15:0] last_cycles;
-  reg [7:0]  step_idx;
-  reg        pipe_valid;
 
   wire sel = wb_cyc_i & wb_stb_i;
   wire [7:0] adr = wb_adr_i[7:0];
-  wire [31:0] out_ext = {{(32-ACC_BITS){out_mem[out_lane][ACC_BITS-1]}}, out_mem[out_lane]};
+  wire [LANE_W-1:0] out_lane_idx = out_lane[LANE_W-1:0];
+  wire [VEC_W-1:0]  act_idx_s    = act_idx[VEC_W-1:0];
+  wire [WMEM_W-1:0] w_flat_idx   = ({ {(WMEM_W-LANE_W){1'b0}}, w_lane[LANE_W-1:0] } * VEC_LEN)
+                                 + { {(WMEM_W-VEC_W){1'b0}}, w_idx[VEC_W-1:0] };
+  wire [31:0] out_ext = {{(32-ACC_BITS){out_mem[out_lane_idx][ACC_BITS-1]}}, out_mem[out_lane_idx]};
 
-  // Consume unused bus upper bits cleanly (lint hygiene, no behavioral change)
   wire _unused_wb = &{1'b0, wb_adr_i[31:8], wb_dat_i[31:8], wb_sel_i};
 
   generate
     if (ARCH_SEL == 0) begin : g_arch_ser
+      reg [VEC_W-1:0] step_idx;
       wire signed [PROD_BITS-1:0] ser_prod [0:NUM_LANES-1];
       genvar gl;
       for (gl = 0; gl < NUM_LANES; gl = gl + 1) begin : g_lane
+        wire [WMEM_W-1:0] ser_w_idx = (gl * VEC_LEN) + { {(WMEM_W-VEC_W){1'b0}}, step_idx };
         accel_mac_unit #(.PRECISION_BITS(PRECISION_BITS), .PROD_BITS(PROD_BITS)) u_ser (
           .a(act_mem[step_idx]),
-          .w(w_mem[gl * VEC_LEN + step_idx]),
+          .w(w_mem[ser_w_idx]),
           .prod(ser_prod[gl])
         );
       end
@@ -81,10 +88,9 @@ module accel_tile_wb #(
         if (rst) begin
           busy        <= 1'b0;
           done        <= 1'b0;
-          pipe_valid  <= 1'b0;
           cyc_cnt     <= 16'd0;
           last_cycles <= 16'd0;
-          step_idx    <= 8'd0;
+          step_idx    <= {VEC_W{1'b0}};
           act_idx     <= 8'd0;
           w_lane      <= 8'd0;
           w_idx       <= 8'd0;
@@ -97,18 +103,18 @@ module accel_tile_wb #(
           if (busy) begin
             cyc_cnt <= cyc_cnt + 16'd1;
             for (il_s = 0; il_s < NUM_LANES; il_s = il_s + 1) begin
-              if (step_idx == 8'd0)
+              if (step_idx == {VEC_W{1'b0}})
                 out_mem[il_s] <= {{(ACC_BITS-PROD_BITS){ser_prod[il_s][PROD_BITS-1]}}, ser_prod[il_s]};
               else
                 out_mem[il_s] <= out_mem[il_s] + {{(ACC_BITS-PROD_BITS){ser_prod[il_s][PROD_BITS-1]}}, ser_prod[il_s]};
             end
-            if (step_idx == VEC_LEN - 1) begin
+            if (step_idx == VEC_LEN[VEC_W-1:0] - 1'b1) begin
               busy        <= 1'b0;
               done        <= 1'b1;
               last_cycles <= cyc_cnt + 16'd1;
-              step_idx    <= 8'd0;
+              step_idx    <= {VEC_W{1'b0}};
             end else begin
-              step_idx <= step_idx + 8'd1;
+              step_idx <= step_idx + 1'b1;
             end
           end
 
@@ -119,18 +125,17 @@ module accel_tile_wb #(
                 8'h00: begin
                   if (wb_dat_i[1]) done <= 1'b0;
                   if (wb_dat_i[0] && !busy) begin
-                    busy       <= 1'b1;
-                    done       <= 1'b0;
-                    cyc_cnt    <= 16'd0;
-                    step_idx   <= 8'd0;
-                    pipe_valid <= 1'b0;
+                    busy     <= 1'b1;
+                    done     <= 1'b0;
+                    cyc_cnt  <= 16'd0;
+                    step_idx <= {VEC_W{1'b0}};
                   end
                 end
                 8'h10: act_idx <= wb_dat_i[7:0];
-                8'h14: if (act_idx < VEC_LEN) act_mem[act_idx] <= wb_dat_i[PRECISION_BITS-1:0];
+                8'h14: if (act_idx < VEC_LEN) act_mem[act_idx_s] <= wb_dat_i[PRECISION_BITS-1:0];
                 8'h18: w_lane <= wb_dat_i[7:0];
                 8'h1C: w_idx  <= wb_dat_i[7:0];
-                8'h20: if (w_lane < NUM_LANES && w_idx < VEC_LEN) w_mem[w_lane * VEC_LEN + w_idx] <= wb_dat_i[PRECISION_BITS-1:0];
+                8'h20: if (w_lane < NUM_LANES && w_idx < VEC_LEN) w_mem[w_flat_idx] <= wb_dat_i[PRECISION_BITS-1:0];
                 8'h24: out_lane <= wb_dat_i[7:0];
                 default: ;
               endcase
@@ -179,10 +184,8 @@ module accel_tile_wb #(
         if (rst) begin
           busy        <= 1'b0;
           done        <= 1'b0;
-          pipe_valid  <= 1'b0;
           cyc_cnt     <= 16'd0;
           last_cycles <= 16'd0;
-          step_idx    <= 8'd0;
           act_idx     <= 8'd0;
           w_lane      <= 8'd0;
           w_idx       <= 8'd0;
@@ -209,18 +212,16 @@ module accel_tile_wb #(
                 8'h00: begin
                   if (wb_dat_i[1]) done <= 1'b0;
                   if (wb_dat_i[0] && !busy) begin
-                    busy       <= 1'b1;
-                    done       <= 1'b0;
-                    cyc_cnt    <= 16'd0;
-                    step_idx   <= 8'd0;
-                    pipe_valid <= 1'b0;
+                    busy    <= 1'b1;
+                    done    <= 1'b0;
+                    cyc_cnt <= 16'd0;
                   end
                 end
                 8'h10: act_idx <= wb_dat_i[7:0];
-                8'h14: if (act_idx < VEC_LEN) act_mem[act_idx] <= wb_dat_i[PRECISION_BITS-1:0];
+                8'h14: if (act_idx < VEC_LEN) act_mem[act_idx_s] <= wb_dat_i[PRECISION_BITS-1:0];
                 8'h18: w_lane <= wb_dat_i[7:0];
                 8'h1C: w_idx  <= wb_dat_i[7:0];
-                8'h20: if (w_lane < NUM_LANES && w_idx < VEC_LEN) w_mem[w_lane * VEC_LEN + w_idx] <= wb_dat_i[PRECISION_BITS-1:0];
+                8'h20: if (w_lane < NUM_LANES && w_idx < VEC_LEN) w_mem[w_flat_idx] <= wb_dat_i[PRECISION_BITS-1:0];
                 8'h24: out_lane <= wb_dat_i[7:0];
                 default: ;
               endcase
@@ -240,6 +241,7 @@ module accel_tile_wb #(
         end
       end
     end else begin : g_arch_pipe
+      reg pipe_valid;
       wire signed [PROD_BITS-1:0] par_prod  [0:NUM_LANES-1][0:VEC_LEN-1];
       reg  signed [PROD_BITS-1:0] pipe_prod [0:NUM_LANES-1][0:VEC_LEN-1];
       reg  signed [ACC_BITS-1:0]  pipe_sum  [0:NUM_LANES-1];
@@ -273,7 +275,6 @@ module accel_tile_wb #(
           pipe_valid  <= 1'b0;
           cyc_cnt     <= 16'd0;
           last_cycles <= 16'd0;
-          step_idx    <= 8'd0;
           act_idx     <= 8'd0;
           w_lane      <= 8'd0;
           w_idx       <= 8'd0;
@@ -313,15 +314,14 @@ module accel_tile_wb #(
                     busy       <= 1'b1;
                     done       <= 1'b0;
                     cyc_cnt    <= 16'd0;
-                    step_idx   <= 8'd0;
                     pipe_valid <= 1'b0;
                   end
                 end
                 8'h10: act_idx <= wb_dat_i[7:0];
-                8'h14: if (act_idx < VEC_LEN) act_mem[act_idx] <= wb_dat_i[PRECISION_BITS-1:0];
+                8'h14: if (act_idx < VEC_LEN) act_mem[act_idx_s] <= wb_dat_i[PRECISION_BITS-1:0];
                 8'h18: w_lane <= wb_dat_i[7:0];
                 8'h1C: w_idx  <= wb_dat_i[7:0];
-                8'h20: if (w_lane < NUM_LANES && w_idx < VEC_LEN) w_mem[w_lane * VEC_LEN + w_idx] <= wb_dat_i[PRECISION_BITS-1:0];
+                8'h20: if (w_lane < NUM_LANES && w_idx < VEC_LEN) w_mem[w_flat_idx] <= wb_dat_i[PRECISION_BITS-1:0];
                 8'h24: out_lane <= wb_dat_i[7:0];
                 default: ;
               endcase

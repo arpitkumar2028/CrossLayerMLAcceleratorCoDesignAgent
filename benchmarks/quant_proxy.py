@@ -1,76 +1,21 @@
-"""Real deterministic NumPy quantization & sparsity accuracy proxy (Phase 2).
+"""Real-dataset quantization & sparsity accuracy proxy (Phase A).
 
-Trains a tiny 2-layer MLP on a reproducible synthetic multi-class benchmark
-(no internet download, no PyTorch overhead, runs in <0.5 s), then evaluates
-real quantized forward passes for 1-bit BNN, INT4, or INT8 with optional
-magnitude pruning (`sparsity_ratio`).
+Uses the bundled **UCI Handwritten Digits** benchmark (`sklearn.datasets.load_digits`:
+1,797 real 8x8 grayscale images across 10 classes — zero runtime network download).
+Trains an FP32 2-layer MLP deterministically (cached per run) and evaluates real
+post-training symmetric quantization (1-bit BNN, INT4, INT8) plus magnitude pruning.
 """
 
 from __future__ import annotations
 
 import argparse
 import json
+from functools import lru_cache
 from typing import Any
 
 import numpy as np
-
-
-def _make_dataset(
-    *,
-    num_samples: int = 800,
-    in_dim: int = 16,
-    num_classes: int = 4,
-    seed: int = 2026,
-) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
-    rng = np.random.default_rng(seed)
-    centers = rng.normal(0.0, 1.35, size=(num_classes, in_dim)).astype(np.float32)
-    labels = rng.integers(0, num_classes, size=num_samples)
-    noise = rng.normal(0.0, 0.95, size=(num_samples, in_dim)).astype(np.float32)
-    x = centers[labels] + noise
-    split = int(num_samples * 0.75)
-    return x[:split], labels[:split], x[split:], labels[split:]
-
-
-def _train_fp32_mlp(
-    x_train: np.ndarray,
-    y_train: np.ndarray,
-    *,
-    hidden_dim: int = 16,
-    num_classes: int = 4,
-    epochs: int = 140,
-    lr: float = 0.08,
-    seed: int = 2026,
-) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
-    rng = np.random.default_rng(seed + 1)
-    n, d = x_train.shape
-    w1 = (rng.normal(0.0, 0.35, size=(d, hidden_dim))).astype(np.float32)
-    b1 = np.zeros(hidden_dim, dtype=np.float32)
-    w2 = (rng.normal(0.0, 0.35, size=(hidden_dim, num_classes))).astype(np.float32)
-    b2 = np.zeros(num_classes, dtype=np.float32)
-
-    y_oh = np.eye(num_classes, dtype=np.float32)[y_train]
-    for _ in range(epochs):
-        z1 = x_train @ w1 + b1
-        h1 = np.tanh(z1)
-        logits = h1 @ w2 + b2
-        logits = logits - logits.max(axis=1, keepdims=True)
-        exp_l = np.exp(logits)
-        probs = exp_l / exp_l.sum(axis=1, keepdims=True)
-
-        d_logits = (probs - y_oh) / n
-        dw2 = h1.T @ d_logits
-        db2 = d_logits.sum(axis=0)
-        dh1 = d_logits @ w2.T
-        dz1 = dh1 * (1.0 - h1 * h1)
-        dw1 = x_train.T @ dz1
-        db1 = dz1.sum(axis=0)
-
-        w1 -= lr * dw1
-        b1 -= lr * db1
-        w2 -= lr * dw2
-        b2 -= lr * db2
-
-    return w1, b1, w2, b2
+from sklearn.datasets import load_digits
+from sklearn.model_selection import train_test_split
 
 
 def _prune_tensor(t: np.ndarray, sparsity_ratio: float) -> np.ndarray:
@@ -121,6 +66,59 @@ def _eval_mlp(
     return float(np.mean(preds == y))
 
 
+@lru_cache(maxsize=8)
+def _load_and_train_digits(
+    hidden_dim: int,
+    seed: int,
+) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray, np.ndarray, np.ndarray, float]:
+    digits = load_digits()
+    # Center and normalize 8x8 pixel intensities to [-1, 1] for symmetric quantization
+    x = ((digits.data.astype(np.float32) / 16.0) - 0.5) * 2.0
+    y = digits.target.astype(np.int64)
+    x_tr, x_te, y_tr, y_te = train_test_split(x, y, test_size=0.25, random_state=seed, stratify=y)
+
+    rng = np.random.default_rng(seed)
+    n, d = x_tr.shape
+    num_classes = 10
+    w1 = rng.normal(0.0, np.sqrt(1.0 / d), size=(d, hidden_dim)).astype(np.float32)
+    b1 = np.zeros(hidden_dim, dtype=np.float32)
+    w2 = rng.normal(0.0, np.sqrt(1.0 / hidden_dim), size=(hidden_dim, num_classes)).astype(np.float32)
+    b2 = np.zeros(num_classes, dtype=np.float32)
+
+    y_oh = np.eye(num_classes, dtype=np.float32)[y_tr]
+    lr = 0.25
+    batch_size = 128
+    for _ in range(180):
+        perm = rng.permutation(n)
+        for start in range(0, n, batch_size):
+            idx = perm[start : start + batch_size]
+            xb = x_tr[idx]
+            yb = y_oh[idx]
+            bs = float(xb.shape[0])
+
+            h1 = np.tanh(xb @ w1 + b1)
+            logits = h1 @ w2 + b2
+            logits = logits - logits.max(axis=1, keepdims=True)
+            exp_l = np.exp(logits)
+            probs = exp_l / exp_l.sum(axis=1, keepdims=True)
+
+            d_logits = (probs - yb) / bs
+            dw2 = h1.T @ d_logits
+            db2 = d_logits.sum(axis=0)
+            dh1 = d_logits @ w2.T
+            dz1 = dh1 * (1.0 - h1 * h1)
+            dw1 = xb.T @ dz1
+            db1 = dz1.sum(axis=0)
+
+            w1 -= lr * dw1
+            b1 -= lr * db1
+            w2 -= lr * dw2
+            b2 -= lr * db2
+
+    fp32_acc = _eval_mlp(x_te, y_te, w1, b1, w2, b2, act_bits=None)
+    return x_te, y_te, w1, b1, w2, b2, fp32_acc
+
+
 def evaluate_quantization(
     *,
     precision_bits: int,
@@ -130,14 +128,15 @@ def evaluate_quantization(
     num_lanes: int = 8,
     seed: int = 2026,
 ) -> dict[str, Any]:
-    """Run real FP32 vs quantized+pruned MLP evaluation and return measured metrics."""
+    """Evaluate FP32 vs quantized+pruned 10-class UCI Digits MLP."""
     if precision_bits not in (1, 4, 8):
         raise ValueError(f"Unsupported precision_bits={precision_bits}; expected 1, 4, or 8.")
     eff_sparsity = sparsity_ratio if sparsity_mode == "zero_skip" else 0.0
 
-    x_tr, y_tr, x_te, y_te = _make_dataset(in_dim=max(4, vec_len), seed=seed)
-    w1, b1, w2, b2 = _train_fp32_mlp(x_tr, y_tr, hidden_dim=max(4, num_lanes), seed=seed)
-    fp32_acc = _eval_mlp(x_te, y_te, w1, b1, w2, b2, act_bits=None)
+    # Map tile geometry (`num_lanes`) into hidden layer width (bounded for speed & signal)
+    hidden_dim = max(16, min(64, int(num_lanes) * 2))
+    _ = vec_len  # kept in signature for interface compatibility
+    x_te, y_te, w1, b1, w2, b2, fp32_acc = _load_and_train_digits(hidden_dim, seed)
 
     w1_p = _prune_tensor(w1, eff_sparsity)
     w2_p = _prune_tensor(w2, eff_sparsity)
@@ -150,7 +149,9 @@ def evaluate_quantization(
     measured_sparsity = zero_params / total_params
 
     return {
-        "quant_benchmark": "synthetic_mlp_v1",
+        "quant_benchmark": "uci_digits_10class_v1",
+        "hidden_dim": hidden_dim,
+        "test_samples": int(len(y_te)),
         "fp32_accuracy": round(fp32_acc, 4),
         "quant_accuracy": round(quant_acc, 4),
         "accuracy_drop_pct": round((fp32_acc - quant_acc) * 100.0, 2),
@@ -159,11 +160,10 @@ def evaluate_quantization(
 
 
 def main(argv: list[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(description="Evaluate deterministic quantization accuracy proxy.")
+    parser = argparse.ArgumentParser(description="Evaluate UCI Digits 10-class quantization proxy.")
     parser.add_argument("--precision", type=int, choices=(1, 4, 8), default=4)
     parser.add_argument("--sparsity-mode", choices=("dense", "zero_skip"), default="dense")
     parser.add_argument("--sparsity-ratio", type=float, default=0.0)
-    parser.add_argument("--vec-len", type=int, default=16)
     parser.add_argument("--lanes", type=int, default=8)
     args = parser.parse_args(argv)
     print(
@@ -172,7 +172,6 @@ def main(argv: list[str] | None = None) -> int:
                 precision_bits=args.precision,
                 sparsity_mode=args.sparsity_mode,
                 sparsity_ratio=args.sparsity_ratio,
-                vec_len=args.vec_len,
                 num_lanes=args.lanes,
             ),
             indent=2,
