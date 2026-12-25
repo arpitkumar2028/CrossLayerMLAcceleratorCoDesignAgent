@@ -25,7 +25,7 @@ def test_rtl_closure_recipes_timing_and_antenna() -> None:
     cfg, _ = build_openlane_config(repo_root=ROOT, design="accel_tile_wb", antenna_closure=True)
     assert cfg["GRT_ANTENNA_ITERS"] == 10
     assert cfg["RUN_HEURISTIC_DIODE_INSERTION"] is True
-    assert cfg["RUN_ANTENNA_CHECK"] is True
+    assert cfg["GPL_CELL_PADDING"] == 2
     assert cfg["ERROR_ON_MAGIC_DRC"] is True
     assert cfg["ERROR_ON_LVS_ERROR"] is True
 

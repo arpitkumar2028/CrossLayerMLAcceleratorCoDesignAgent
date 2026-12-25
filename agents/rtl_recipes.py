@@ -67,9 +67,9 @@ RECIPES: tuple[ClosureRecipe, ...] = (
             "GRT_ANTENNA_ITERS": 10,
             "GRT_ANTENNA_MARGIN": 10,
             "RUN_HEURISTIC_DIODE_INSERTION": True,
-            "DIODE_CELL": "sky130_fd_sc_hd__diode_2",
+            "HEURISTIC_ANTENNA_THRESHOLD": 90,
             "DIODE_PADDING": 2,
-            "RUN_ANTENNA_CHECK": True,
+            "GPL_CELL_PADDING": 2,
         },
     ),
     ClosureRecipe(

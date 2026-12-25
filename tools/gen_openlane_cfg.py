@@ -109,15 +109,15 @@ def build_openlane_config(
         "ERROR_ON_LVS_ERROR": True,
     }
     if antenna_closure:
-        # Active physical antenna remediation — never suppresses antenna/DRC/LVS checks.
+        # Active physical antenna remediation — OpenLane 2 runs CheckAntennas automatically.
         cfg.update(
             {
                 "GRT_ANTENNA_ITERS": int(antenna_iters),
                 "GRT_ANTENNA_MARGIN": int(antenna_margin),
                 "RUN_HEURISTIC_DIODE_INSERTION": True,
-                "DIODE_CELL": "sky130_fd_sc_hd__diode_2",
+                "HEURISTIC_ANTENNA_THRESHOLD": 90,
                 "DIODE_PADDING": int(diode_padding),
-                "RUN_ANTENNA_CHECK": True,
+                "GPL_CELL_PADDING": max(2, int(diode_padding)),
             }
         )
 
