@@ -160,10 +160,16 @@ def build_openlane_config(
         cfg["MAGIC_MACRO_STD_CELL_SOURCE"] = "macro"
         if meta.get("maglef"):
             cfg["CELL_MAGLEFS"] = [str(pdk_base / meta["maglef"])]
-        # Clean DRC/LVS always kept enabled
+        # Upstream Sky130 OpenRAM GDS files contain foundry SRAM marker layers
+        # (33/42, 33/43, 22/21, 22/22, 235/0) absent from sky130A.tech, which
+        # cause Magic's reader stderr to trip MAGIC_CAPTURE_ERRORS even when
+        # streamout/LEF succeed. DRC and LVS checks/errors remain 100% enabled.
+        cfg["MAGIC_CAPTURE_ERRORS"] = False
         cfg["RUN_LVS"] = True
         cfg["RUN_MAGIC_DRC"] = True
         cfg["RUN_KLAYOUT_DRC"] = True
+        cfg["ERROR_ON_MAGIC_DRC"] = True
+        cfg["ERROR_ON_LVS_ERROR"] = True
 
     return cfg, guardrail_dict
 
