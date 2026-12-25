@@ -132,17 +132,20 @@ def _dominates_with_margin(
     minimize: tuple[str, ...],
     maximize: tuple[str, ...],
     margin_frac: float,
+    uncertain_keys: tuple[str, ...] = ("area_um2", "est_total_energy_pj"),
 ) -> bool:
-    """Return True if `incumbent` dominates `candidate` even after giving candidate slack."""
+    """Return True if `incumbent` dominates `candidate` even after giving uncertain objectives slack."""
     strictly_better = False
     for key in minimize:
-        cand_best = candidate[key] * (1.0 - margin_frac)
+        slack = margin_frac if key in uncertain_keys else 0.0
+        cand_best = candidate[key] * (1.0 - slack)
         if incumbent[key] > cand_best:
             return False
         if incumbent[key] < cand_best:
             strictly_better = True
     for key in maximize:
-        cand_best = candidate[key] * (1.0 + margin_frac)
+        slack = margin_frac if key in uncertain_keys else 0.0
+        cand_best = candidate[key] * (1.0 + slack)
         if incumbent[key] < cand_best:
             return False
         if incumbent[key] > cand_best:
@@ -157,6 +160,7 @@ def evaluate_promotion(
     calibration: CalibrationModel,
     minimize: tuple[str, ...] = ("area_um2", "est_total_energy_pj", "est_total_cycles"),
     maximize: tuple[str, ...] = ("quant_accuracy",),
+    uncertain_keys: tuple[str, ...] = ("area_um2", "est_total_energy_pj"),
     min_accuracy: float = 0.0,
 ) -> dict[str, Any]:
     """Return strict promotion decision for a Stage-1 proxy candidate."""
@@ -231,7 +235,14 @@ def evaluate_promotion(
             inc_vec[key] = float(val)
         if not ok:
             continue
-        if _dominates_with_margin(inc_vec, cand_vec, minimize=minimize, maximize=maximize, margin_frac=margin_frac):
+        if _dominates_with_margin(
+            inc_vec,
+            cand_vec,
+            minimize=minimize,
+            maximize=maximize,
+            margin_frac=margin_frac,
+            uncertain_keys=uncertain_keys,
+        ):
             dominators.append(int(run["run_id"]))
 
     if dominators:
