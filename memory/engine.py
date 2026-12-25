@@ -118,6 +118,7 @@ def create_sweep(
     engine: Engine,
     *,
     name: str,
+    org_id: int | None = None,
     strategy: str = "heuristic",
     patch_mode: str = "config",
     budget: int | None = None,
@@ -130,6 +131,7 @@ def create_sweep(
     def _op() -> int:
         with session_scope(engine) as session:
             sweep = Sweep(
+                org_id=org_id,
                 name=name,
                 strategy=strategy,
                 patch_mode=patch_mode,
@@ -154,6 +156,7 @@ def create_run(
     config: dict[str, Any],
     status: str = "pending",
     sweep_id: int | None = None,
+    org_id: int | None = None,
     parent_run_id: int | None = None,
     hypothesis_id: str | None = None,
     proxy_metrics: dict[str, Any] | None = None,
@@ -175,6 +178,7 @@ def create_run(
         with session_scope(engine) as session:
             row = Run(
                 sweep_id=sweep_id,
+                org_id=org_id,
                 parent_run_id=parent_run_id,
                 hypothesis_id=hypothesis_id,
                 stage=stage,

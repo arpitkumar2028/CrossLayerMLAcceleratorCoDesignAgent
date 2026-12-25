@@ -1,0 +1,34 @@
+# Lightweight FastAPI control plane & deployable Web UI (`codesign-api`).
+# Works completely without a PDK mount in demo mode.
+FROM python:3.11-slim
+
+ENV PYTHONDONTWRITEBYTECODE=1 \
+    PYTHONUNBUFFERED=1 \
+    PIP_NO_CACHE_DIR=1
+
+WORKDIR /app
+
+COPY pyproject.toml README.md alembic.ini /app/
+COPY codesign_api /app/codesign_api
+COPY codesign_worker /app/codesign_worker
+COPY memory /app/memory
+COPY policies /app/policies
+COPY tools /app/tools
+COPY agents /app/agents
+COPY benchmarks /app/benchmarks
+
+RUN pip install --no-deps /app \
+ && pip install \
+      "fastapi>=0.115,<1" \
+      "uvicorn[standard]>=0.30,<1" \
+      "pydantic>=2.0,<3" \
+      "sqlalchemy>=2.0,<3" \
+      "alembic>=1.13,<2" \
+      "psycopg[binary]>=3.1,<4" \
+      "boto3>=1.34,<2" \
+      "celery>=5.4,<6" \
+      "redis>=6.1,<8" \
+      "httpx>=0.27,<1"
+
+EXPOSE 8000
+CMD ["uvicorn", "codesign_api.app:app", "--host", "0.0.0.0", "--port", "8000"]

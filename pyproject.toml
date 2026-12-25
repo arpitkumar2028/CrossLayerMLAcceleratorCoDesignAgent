@@ -42,17 +42,24 @@ phase_d = [
     "celery>=5.4",
     "redis>=6.1",
 ]
+api = [
+    "fastapi>=0.115",
+    "uvicorn[standard]>=0.30",
+    "httpx>=0.27",
+]
 
 [project.scripts]
 codesign-worker = "codesign_worker.cli:main"
+codesign-api = "codesign_api.app:main"
 
 [tool.setuptools]
 include-package-data = true
 
 [tool.setuptools.packages.find]
-include = ["codesign_worker*", "tools*", "policies*", "memory*", "agents*", "benchmarks*"]
+include = ["codesign_api*", "codesign_worker*", "tools*", "policies*", "memory*", "agents*", "benchmarks*"]
 
 [tool.setuptools.package-data]
+codesign_api = ["*.json", "static/*"]
 memory = ["*.sql", "migrations/*.mako", "migrations/*.py", "migrations/versions/*.py"]
 agents = ["prompts/*.md"]
 benchmarks = ["macros/*.json", "baseline/*.json", "baseline/*.md"]

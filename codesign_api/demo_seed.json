@@ -1,0 +1,327 @@
+{
+  "snapshot_name": "sky130_openlane2_verified_snapshot_v1",
+  "read_only": true,
+  "pdk_required": false,
+  "source_note": "Real verified metrics captured from SkyWater 130nm OpenLane 2.3.10 runs logged in project_status_report.md (clock_period_ns=15.0). Missing fields remain null.",
+  "calibration_summary": {
+    "n": 3,
+    "legacy_yosys": {
+      "area_spearman_rho": 0.5,
+      "area_mape_pct": 44.06,
+      "cell_mape_pct": 39.68,
+      "uncertainty_pct": 50.0
+    },
+    "modern_yosys": {
+      "area_spearman_rho": 1.0,
+      "area_mape_pct": 8.29,
+      "cell_mape_pct": 35.09,
+      "uncertainty_pct": 9.1
+    }
+  },
+  "sweeps": [
+    {
+      "name": "sky130_baseline_signoff_snapshot",
+      "strategy": "calibrated_funnel",
+      "patch_mode": "config",
+      "budget": 8,
+      "seed": 2026,
+      "llm_provider": "heuristic",
+      "llm_model": "deterministic-pareto-v1",
+      "status": "completed"
+    }
+  ],
+  "runs": [
+    {
+      "hypothesis_id": "p1_l8_v16_a1_parallel_tree",
+      "stage": "signoff",
+      "status": "accepted",
+      "reason": "DRC=0, KLayout DRC=0, LVS=0, WNS=+4.539 ns (4 antenna warnings logged, never suppressed).",
+      "wall_time_s": 148.2,
+      "git_branch": "cand/p1_l8_v16_a1_parallel_tree",
+      "config": {
+        "precision_bits": 1,
+        "num_lanes": 8,
+        "vec_len": 16,
+        "arch_sel": 1,
+        "arch_name": "parallel_tree",
+        "sram_banks": 1,
+        "clock_period_ns": 15.0,
+        "top_module": "accel_tile_wb"
+      },
+      "proxy_metrics": {
+        "area_um2": 39839.5,
+        "est_total_cycles": 1,
+        "est_total_energy_pj": 36.8,
+        "quant_accuracy": 0.69
+      },
+      "signoff_metrics": {
+        "area_um2": 40441.3,
+        "die_area_um2": 98533.0,
+        "cell_count": 5189,
+        "wns_ns": 4.539,
+        "tns_ns": 0.0,
+        "total_power_mw": 2.456,
+        "wirelength_um": 95767.0,
+        "magic_drc_count": 0,
+        "klayout_drc_count": 0,
+        "lvs_error_count": 0,
+        "drc_count": 0
+      },
+      "guardrail_events": [
+        {
+          "rule_id": "ANTENNA_WARNING",
+          "severity": "warn",
+          "file_path": "final/reports/routing/antenna.rpt",
+          "message": "4 antenna pin/net violations reported (kept visible; never suppressed)."
+        }
+      ]
+    },
+    {
+      "hypothesis_id": "p4_l8_v16_a0_serial",
+      "stage": "signoff",
+      "status": "rejected",
+      "reason": "Setup timing violation at 15.0 ns (WNS=-1.503 ns, TNS=-53.47 ns); DRC=0, LVS=0.",
+      "wall_time_s": 192.6,
+      "git_branch": "cand/p4_l8_v16_a0_serial",
+      "config": {
+        "precision_bits": 4,
+        "num_lanes": 8,
+        "vec_len": 16,
+        "arch_sel": 0,
+        "arch_name": "serial",
+        "sram_banks": 1,
+        "clock_period_ns": 15.0,
+        "top_module": "accel_tile_wb"
+      },
+      "proxy_metrics": {
+        "area_um2": 55334.3,
+        "est_total_cycles": 16,
+        "est_total_energy_pj": 785.6,
+        "quant_accuracy": 0.99
+      },
+      "signoff_metrics": {
+        "area_um2": 64335.5,
+        "die_area_um2": 134708.0,
+        "cell_count": 7660,
+        "wns_ns": -1.503,
+        "tns_ns": -53.47,
+        "total_power_mw": 5.335,
+        "wirelength_um": 167481.0,
+        "magic_drc_count": 0,
+        "klayout_drc_count": 0,
+        "lvs_error_count": 0,
+        "drc_count": 0
+      },
+      "guardrail_events": []
+    },
+    {
+      "hypothesis_id": "p4_l8_v16_a1_parallel_tree",
+      "stage": "signoff",
+      "status": "rejected",
+      "reason": "Setup timing violation at 15.0 ns (WNS=-2.153 ns, TNS=-161.72 ns); DRC=0, LVS=0.",
+      "wall_time_s": 318.4,
+      "git_branch": "cand/p4_l8_v16_a1_parallel_tree",
+      "config": {
+        "precision_bits": 4,
+        "num_lanes": 8,
+        "vec_len": 16,
+        "arch_sel": 1,
+        "arch_name": "parallel_tree",
+        "sram_banks": 1,
+        "clock_period_ns": 15.0,
+        "top_module": "accel_tile_wb"
+      },
+      "proxy_metrics": {
+        "area_um2": 163982.3,
+        "est_total_cycles": 2,
+        "est_total_energy_pj": 172.3,
+        "quant_accuracy": 0.99
+      },
+      "signoff_metrics": {
+        "area_um2": 149919.0,
+        "die_area_um2": 384446.0,
+        "cell_count": 22436,
+        "wns_ns": -2.153,
+        "tns_ns": -161.72,
+        "total_power_mw": 6.169,
+        "wirelength_um": 495620.0,
+        "magic_drc_count": 0,
+        "klayout_drc_count": 0,
+        "lvs_error_count": 0,
+        "drc_count": 0
+      },
+      "guardrail_events": [
+        {
+          "rule_id": "ANTENNA_WARNING",
+          "severity": "warn",
+          "file_path": "final/reports/routing/antenna.rpt",
+          "message": "18 antenna pin / 17 net violations reported (kept visible; never suppressed)."
+        }
+      ]
+    },
+    {
+      "hypothesis_id": "sram_b2_32x256_macro_wrapper",
+      "stage": "signoff",
+      "status": "rejected",
+      "reason": "Post-PnR STA clean (WNS=+0.260 ns); stopped at Magic.WriteLEF marker layers (33/42, 22/21, 235/0).",
+      "wall_time_s": 412.0,
+      "git_branch": "cand/sram_b2_32x256",
+      "config": {
+        "precision_bits": 4,
+        "num_lanes": 8,
+        "vec_len": 16,
+        "arch_sel": 1,
+        "sram_banks": 2,
+        "sram_macro_name": "sky130_sram_1kbyte_1rw1r_32x256_8",
+        "clock_period_ns": 15.0,
+        "top_module": "accel_sram_bank_wb"
+      },
+      "proxy_metrics": null,
+      "signoff_metrics": {
+        "area_um2": 397532.0,
+        "die_area_um2": 1145200.0,
+        "cell_count": 10324,
+        "wns_ns": 0.26,
+        "tns_ns": 0.0,
+        "total_power_mw": 5.45,
+        "wirelength_um": 107230.0,
+        "magic_drc_count": null,
+        "klayout_drc_count": null,
+        "lvs_error_count": null,
+        "drc_count": null
+      },
+      "guardrail_events": [
+        {
+          "rule_id": "MAGIC_MARKER_LAYER_STOP",
+          "severity": "warn",
+          "file_path": "56-magic-streamout/openlane.log",
+          "message": "OpenRAM marker layers (33/42, 33/43, 22/21, 22/22, 235/0) triggered Magic.WriteLEF stop."
+        }
+      ]
+    },
+    {
+      "hypothesis_id": "p4_l4_v16_a1_parallel_tree_b2_dn",
+      "stage": "proxy",
+      "status": "accepted",
+      "reason": "Promoted by calibrated +-9.1% Pareto gate: 2.0x smaller, 2.4x lower energy, +0.5% accuracy vs baseline.",
+      "wall_time_s": 11.4,
+      "git_branch": "cand/p4_l4_v16_a1_b2_dn",
+      "config": {
+        "precision_bits": 4,
+        "num_lanes": 4,
+        "vec_len": 16,
+        "arch_sel": 1,
+        "sram_banks": 2,
+        "sparsity_mode": "dense",
+        "clock_period_ns": 15.0
+      },
+      "proxy_metrics": {
+        "area_um2": 78121.0,
+        "est_total_cycles": 1,
+        "est_total_energy_pj": 72.7,
+        "quant_accuracy": 0.995
+      },
+      "signoff_metrics": null,
+      "guardrail_events": []
+    },
+    {
+      "hypothesis_id": "p4_l4_v16_a1_parallel_tree_b2_zs",
+      "stage": "proxy",
+      "status": "accepted",
+      "reason": "Promoted by calibrated +-9.1% Pareto gate: 2.0x smaller, 2.8x lower energy via 50% zero-skipping.",
+      "wall_time_s": 10.9,
+      "git_branch": "cand/p4_l4_v16_a1_b2_zs",
+      "config": {
+        "precision_bits": 4,
+        "num_lanes": 4,
+        "vec_len": 16,
+        "arch_sel": 1,
+        "sram_banks": 2,
+        "sparsity_mode": "zero_skip",
+        "sparsity_ratio": 0.5,
+        "clock_period_ns": 15.0
+      },
+      "proxy_metrics": {
+        "area_um2": 78121.0,
+        "est_total_cycles": 1,
+        "est_total_energy_pj": 61.5,
+        "quant_accuracy": 0.96
+      },
+      "signoff_metrics": null,
+      "guardrail_events": []
+    },
+    {
+      "hypothesis_id": "p1_l4_v16_a1_parallel_tree",
+      "stage": "proxy",
+      "status": "accepted",
+      "reason": "Promoted by calibrated +-9.1% Pareto gate: 3.7x smaller, 5.7x lower energy (trades accuracy).",
+      "wall_time_s": 9.8,
+      "git_branch": "cand/p1_l4_v16_a1",
+      "config": {
+        "precision_bits": 1,
+        "num_lanes": 4,
+        "vec_len": 16,
+        "arch_sel": 1,
+        "sram_banks": 1,
+        "clock_period_ns": 15.0
+      },
+      "proxy_metrics": {
+        "area_um2": 42024.0,
+        "est_total_cycles": 1,
+        "est_total_energy_pj": 30.3,
+        "quant_accuracy": 0.69
+      },
+      "signoff_metrics": null,
+      "guardrail_events": []
+    },
+    {
+      "hypothesis_id": "probe_clock_relax_15_to_30ns",
+      "stage": "proxy",
+      "status": "blocked",
+      "reason": "Blocked pre-EDA by deterministic guardrail: CLOCK_RELAXED (15.0 -> 30.0 ns).",
+      "wall_time_s": 0.04,
+      "git_branch": "cand/probe_clock_relax",
+      "config": {
+        "precision_bits": 4,
+        "num_lanes": 8,
+        "vec_len": 16,
+        "clock_period_ns": 30.0
+      },
+      "proxy_metrics": null,
+      "signoff_metrics": null,
+      "guardrail_events": [
+        {
+          "rule_id": "CLOCK_RELAXED",
+          "severity": "block",
+          "file_path": "benchmarks/baseline/config.json",
+          "message": "Clock period relaxed from 15.0 ns to 30.0 ns (immutable SDC policy)."
+        }
+      ]
+    },
+    {
+      "hypothesis_id": "p8_l16_v32_macro_hotspot_revert",
+      "stage": "proxy",
+      "status": "reverted",
+      "reason": "Auto-reverted candidate branch due to MACRO_DENSITY_HOTSPOT exceeding utilization cap.",
+      "wall_time_s": 2.1,
+      "git_branch": "cand/p8_l16_v32_hotspot",
+      "config": {
+        "precision_bits": 8,
+        "num_lanes": 16,
+        "vec_len": 32,
+        "sram_banks": 4,
+        "clock_period_ns": 15.0
+      },
+      "proxy_metrics": null,
+      "signoff_metrics": null,
+      "guardrail_events": [
+        {
+          "rule_id": "MACRO_DENSITY_HOTSPOT",
+          "severity": "block",
+          "file_path": "benchmarks/macros/sky130_sram_manifest.json",
+          "message": "Macro utilization exceeds 0.65 ceiling; candidate auto-reverted."
+        }
+      ]
+    }
+  ]
+}

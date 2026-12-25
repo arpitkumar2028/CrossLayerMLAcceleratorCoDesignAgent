@@ -1,0 +1,466 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Cross-Layer ML-Accelerator Co-Design Control Plane</title>
+  <style>
+    :root {
+      --bg: #0b1018;
+      --panel: #121a26;
+      --panel-2: #182231;
+      --border: #253348;
+      --text: #e6edf7;
+      --muted: #8ea0b8;
+      --accent: #38bdf8;
+      --ok: #34d399;
+      --warn: #fbbf24;
+      --bad: #f87171;
+      --rev: #c084fc;
+      --mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+      --sans: system-ui, -apple-system, Segoe UI, Roboto, sans-serif;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      font-family: var(--sans);
+      background: radial-gradient(circle at top right, #122136 0%, var(--bg) 55%);
+      color: var(--text);
+      min-height: 100vh;
+    }
+    header {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      padding: 16px 24px;
+      border-bottom: 1px solid var(--border);
+      background: rgba(11, 16, 24, 0.9);
+      position: sticky;
+      top: 0;
+      z-index: 10;
+      backdrop-filter: blur(8px);
+    }
+    .brand h1 { margin: 0; font-size: 18px; letter-spacing: 0.2px; }
+    .brand p { margin: 2px 0 0; font-size: 12px; color: var(--muted); }
+    .auth-bar { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+    .badge {
+      display: inline-flex; align-items: center; gap: 6px;
+      padding: 4px 10px; border-radius: 999px; font-size: 11px; font-weight: 600;
+      border: 1px solid var(--border); background: var(--panel-2); color: var(--muted);
+      letter-spacing: 0.3px; text-transform: uppercase;
+    }
+    .badge.demo { border-color: #0284c7; color: #7dd3fc; background: rgba(2,132,199,0.14); }
+    .badge.auth { border-color: #059669; color: #6ee7b7; background: rgba(5,150,105,0.14); }
+    .badge.accepted { color: var(--ok); border-color: rgba(52,211,153,0.4); background: rgba(52,211,153,0.1); }
+    .badge.rejected { color: var(--warn); border-color: rgba(251,191,36,0.4); background: rgba(251,191,36,0.1); }
+    .badge.blocked { color: var(--bad); border-color: rgba(248,113,113,0.4); background: rgba(248,113,113,0.1); }
+    .badge.reverted { color: var(--rev); border-color: rgba(192,132,252,0.4); background: rgba(192,132,252,0.1); }
+    .badge.pending, .badge.running { color: var(--accent); border-color: rgba(56,189,248,0.4); background: rgba(56,189,248,0.1); }
+    input, select, button {
+      font-family: inherit; font-size: 13px; border-radius: 8px;
+      border: 1px solid var(--border); background: var(--panel-2); color: var(--text);
+      padding: 7px 10px;
+    }
+    button { cursor: pointer; font-weight: 600; }
+    button.primary { background: #0284c7; border-color: #38bdf8; color: #fff; }
+    button.primary:hover { background: #0369a1; }
+    button:disabled { opacity: 0.45; cursor: not-allowed; }
+    main { max-width: 1400px; margin: 0 auto; padding: 20px 24px 40px; display: grid; gap: 18px; }
+    .kpis { display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap: 12px; }
+    .card {
+      background: var(--panel); border: 1px solid var(--border); border-radius: 12px;
+      padding: 16px;
+    }
+    .kpi-label { font-size: 11px; color: var(--muted); text-transform: uppercase; letter-spacing: 0.5px; }
+    .kpi-value { font-size: 24px; font-weight: 700; margin-top: 4px; font-family: var(--mono); }
+    .grid-2 { display: grid; grid-template-columns: 1.45fr 1fr; gap: 18px; }
+    @media (max-width: 1024px) { .grid-2 { grid-template-columns: 1fr; } }
+    .card-head { display: flex; justify-content: space-between; align-items: center; gap: 8px; margin-bottom: 12px; flex-wrap: wrap; }
+    .card-head h2 { margin: 0; font-size: 15px; }
+    .plot-wrap { background: #0d141f; border: 1px solid var(--border); border-radius: 10px; padding: 8px; }
+    svg { width: 100%; height: 320px; display: block; }
+    .point { cursor: pointer; transition: transform 0.15s; }
+    .point:hover { filter: brightness(1.25); }
+    .timeline { display: flex; flex-direction: column; gap: 10px; max-height: 335px; overflow-y: auto; padding-right: 4px; }
+    .event {
+      background: var(--panel-2); border: 1px solid var(--border); border-left: 3px solid var(--accent);
+      border-radius: 8px; padding: 10px 12px; font-size: 12.5px;
+    }
+    .event.block { border-left-color: var(--bad); }
+    .event.warn { border-left-color: var(--warn); }
+    .event-title { display: flex; justify-content: space-between; gap: 8px; font-weight: 600; margin-bottom: 4px; }
+    .mono { font-family: var(--mono); }
+    .muted { color: var(--muted); }
+    table { width: 100%; border-collapse: collapse; font-size: 12.5px; }
+    th, td { text-align: left; padding: 9px 10px; border-bottom: 1px solid var(--border); white-space: nowrap; }
+    th { color: var(--muted); font-size: 11px; text-transform: uppercase; letter-spacing: 0.4px; }
+    tr:hover td { background: rgba(56, 189, 248, 0.05); cursor: pointer; }
+    .table-wrap { overflow-x: auto; }
+    pre {
+      background: #0a1019; border: 1px solid var(--border); border-radius: 8px;
+      padding: 10px; overflow-x: auto; font-size: 12px; font-family: var(--mono); margin: 8px 0 0;
+    }
+    .detail-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 10px; }
+    .links { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 10px; }
+    .link-btn {
+      display: inline-block; padding: 6px 10px; border-radius: 8px;
+      border: 1px solid var(--border); background: var(--panel-2); color: var(--accent);
+      text-decoration: none; font-size: 12px; font-weight: 600;
+    }
+    .link-btn:hover { border-color: var(--accent); }
+    .form-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(130px, 1fr)); gap: 10px; align-items: end; }
+    .field label { display: block; font-size: 11px; color: var(--muted); margin-bottom: 4px; }
+    .field input, .field select { width: 100%; }
+    .notice { font-size: 12px; color: var(--muted); margin-top: 6px; }
+  </style>
+</head>
+<body>
+  <header>
+    <div class="brand">
+      <h1>Cross-Layer ML-Accelerator Co-Design Agent</h1>
+      <p>Quantization ↔ RTL ↔ Macro ↔ Sky130 Physical Design Control Plane</p>
+    </div>
+    <div class="auth-bar">
+      <span id="modeBadge" class="badge demo">Demo Read-Only (No PDK Required)</span>
+      <input id="apiKeyInput" type="password" placeholder="Optional X-API-Key (csk_...)" size="24" />
+      <button id="authBtn" type="button">Connect Key</button>
+      <button id="refreshBtn" type="button">Refresh</button>
+    </div>
+  </header>
+
+  <main>
+    <section class="kpis">
+      <div class="card"><div class="kpi-label">Total Runs</div><div id="kpiRuns" class="kpi-value">–</div></div>
+      <div class="card"><div class="kpi-label">Accepted</div><div id="kpiAccepted" class="kpi-value" style="color:var(--ok)">–</div></div>
+      <div class="card"><div class="kpi-label">Blocked / Reverted</div><div id="kpiBlocked" class="kpi-value" style="color:var(--bad)">–</div></div>
+      <div class="card"><div class="kpi-label">Guardrail Events</div><div id="kpiEvents" class="kpi-value" style="color:var(--warn)">–</div></div>
+      <div class="card"><div class="kpi-label">Calibrated ρ / MAPE</div><div id="kpiCal" class="kpi-value" style="color:var(--accent)">1.00 / 8.3%</div></div>
+    </section>
+
+    <section class="grid-2">
+      <div class="card">
+        <div class="card-head">
+          <h2>Pareto Frontier Explorer</h2>
+          <div style="display:flex;gap:8px;align-items:center;">
+            <label class="muted" style="font-size:12px;">Y-Axis:</label>
+            <select id="yAxisSelect">
+              <option value="total_power_mw">Total Power (mW)</option>
+              <option value="wns_ns">WNS (ns, higher better)</option>
+              <option value="est_total_energy_pj">Est. Energy (pJ)</option>
+              <option value="quant_accuracy">Quant Accuracy</option>
+            </select>
+            <select id="stageSelect">
+              <option value="all">All Stages</option>
+              <option value="signoff">Signoff Only</option>
+              <option value="proxy">Proxy Only</option>
+            </select>
+          </div>
+        </div>
+        <div class="plot-wrap"><svg id="paretoSvg" viewBox="0 0 680 320" role="img" aria-label="Pareto scatter plot"></svg></div>
+        <div id="plotLegend" class="notice">Click any point to inspect metrics, KLayout preview command, and evidence bundle.</div>
+      </div>
+
+      <div class="card">
+        <div class="card-head">
+          <h2>Guardrail &amp; Rollback Timeline</h2>
+          <span class="badge" id="timelineCount">0 events</span>
+        </div>
+        <div id="timeline" class="timeline"></div>
+      </div>
+    </section>
+
+    <section class="card" id="enqueuePanel">
+      <div class="card-head">
+        <h2>Queue Worker Job (Celery → Redis → PostgreSQL → S3)</h2>
+        <span id="quotaInfo" class="muted" style="font-size:12px;">Enter an engineer/admin API key above to unlock enqueueing.</span>
+      </div>
+      <div class="form-grid">
+        <div class="field"><label>Stage</label>
+          <select id="jobStage"><option value="signoff">signoff</option><option value="proxy">proxy</option></select>
+        </div>
+        <div class="field"><label>Precision</label>
+          <select id="jobPrecision"><option value="1">1-bit BNN</option><option value="4" selected>INT4</option><option value="8">INT8</option></select>
+        </div>
+        <div class="field"><label>Lanes</label>
+          <select id="jobLanes"><option value="4" selected>4</option><option value="8">8</option><option value="16">16</option></select>
+        </div>
+        <div class="field"><label>Vector Len</label>
+          <select id="jobVec"><option value="8">8</option><option value="16" selected>16</option><option value="32">32</option></select>
+        </div>
+        <div class="field"><label>Architecture</label>
+          <select id="jobArch"><option value="0">0: serial</option><option value="1" selected>1: parallel_tree</option><option value="2">2: pipelined</option></select>
+        </div>
+        <div class="field"><label>Guardrail Probe</label>
+          <select id="jobProbe"><option value="0">Clean config</option><option value="1">Clock-relax probe (expect block)</option></select>
+        </div>
+        <div class="field">
+          <button id="enqueueBtn" class="primary" type="button" disabled>Enqueue Job</button>
+        </div>
+      </div>
+      <div id="enqueueStatus" class="notice"></div>
+    </section>
+
+    <section class="card">
+      <div class="card-head">
+        <h2>Runs Ledger</h2>
+        <select id="statusFilter">
+          <option value="">All Statuses</option>
+          <option value="accepted">accepted</option>
+          <option value="rejected">rejected</option>
+          <option value="blocked">blocked</option>
+          <option value="reverted">reverted</option>
+          <option value="pending">pending</option>
+          <option value="running">running</option>
+        </select>
+      </div>
+      <div class="table-wrap">
+        <table>
+          <thead>
+            <tr>
+              <th>ID</th><th>Hypothesis</th><th>Stage</th><th>Status</th>
+              <th>Area (µm²)</th><th>Power (mW)</th><th>WNS (ns)</th><th>DRC</th><th>Worker</th><th>Evidence</th>
+            </tr>
+          </thead>
+          <tbody id="runsBody"></tbody>
+        </table>
+      </div>
+    </section>
+
+    <section class="card" id="detailCard" style="display:none;">
+      <div class="card-head">
+        <h2 id="detailTitle">Run Details</h2>
+        <button type="button" onclick="document.getElementById('detailCard').style.display='none'">Close</button>
+      </div>
+      <div class="detail-grid" id="detailGrid"></div>
+      <div class="links" id="detailLinks"></div>
+      <pre id="klayoutCmd"></pre>
+      <div id="klayoutNote" class="notice"></div>
+    </section>
+  </main>
+
+  <script>
+    const state = { apiKey: "", role: null, runs: [], events: [], pareto: [] };
+    const statusColor = { accepted: "#34d399", rejected: "#fbbf24", blocked: "#f87171", reverted: "#c084fc", pending: "#38bdf8", running: "#38bdf8", error: "#ef4444" };
+
+    function fmt(v, d = 2) {
+      return (v === null || v === undefined || Number.isNaN(Number(v))) ? "—" : Number(v).toLocaleString(undefined, { maximumFractionDigits: d });
+    }
+    function esc(s) {
+      return String(s ?? "").replace(/[&<>"']/g, c => ({ "&":"&amp;", "<":"&lt;", ">":"&gt;", '"':"&quot;", "'":"&#39;" }[c]));
+    }
+    async function apiFetch(path, opts = {}) {
+      const headers = { "Content-Type": "application/json", ...(opts.headers || {}) };
+      if (state.apiKey) headers["X-API-Key"] = state.apiKey;
+      const res = await fetch(path, { ...opts, headers });
+      if (!res.ok) {
+        const text = await res.text();
+        throw new Error(`HTTP ${res.status}: ${text}`);
+      }
+      return res.json();
+    }
+
+    async function loadAll() {
+      const [summary, pareto] = await Promise.all([
+        apiFetch("/api/v1/demo/summary"),
+        apiFetch("/api/v1/pareto"),
+      ]);
+      state.runs = summary.runs || [];
+      state.events = summary.guardrail_events || [];
+      state.pareto = pareto || [];
+
+      document.getElementById("kpiRuns").textContent = summary.counts.runs;
+      document.getElementById("kpiAccepted").textContent = summary.counts.accepted;
+      document.getElementById("kpiBlocked").textContent = summary.counts.blocked + summary.counts.reverted;
+      document.getElementById("kpiEvents").textContent = summary.counts.guardrail_events;
+      const mod = summary.calibration_summary?.modern_yosys;
+      if (mod) {
+        document.getElementById("kpiCal").textContent = `${mod.area_spearman_rho.toFixed(2)} / ${mod.area_mape_pct.toFixed(1)}%`;
+      }
+      renderPareto();
+      renderTimeline();
+      renderRuns();
+    }
+
+    function renderPareto() {
+      const svg = document.getElementById("paretoSvg");
+      const yKey = document.getElementById("yAxisSelect").value;
+      const st = document.getElementById("stageSelect").value;
+      const pts = [];
+      for (const r of state.runs) {
+        if (st !== "all" && r.stage !== st) continue;
+        const m = r.signoff_metrics || r.proxy_metrics || {};
+        const x = m.area_um2;
+        const y = (m[yKey] !== undefined && m[yKey] !== null) ? m[yKey] : (r.proxy_metrics || {})[yKey];
+        if (typeof x === "number" && typeof y === "number") pts.push({ run: r, x, y });
+      }
+      if (!pts.length) {
+        svg.innerHTML = `<text x="340" y="160" text-anchor="middle" fill="#8ea0b8" font-size="13">No runs contain both area_um2 and ${esc(yKey)} for this filter.</text>`;
+        return;
+      }
+      const padL = 64, padR = 26, padT = 24, padB = 46, W = 680, H = 320;
+      const xs = pts.map(p => p.x), ys = pts.map(p => p.y);
+      const minX = Math.min(...xs) * 0.9, maxX = Math.max(...xs) * 1.08;
+      const spanY = Math.max(0.01, Math.max(...ys) - Math.min(...ys));
+      const minY = Math.min(...ys) - spanY * 0.15, maxY = Math.max(...ys) + spanY * 0.15;
+      const sx = x => padL + ((x - minX) / Math.max(1e-6, maxX - minX)) * (W - padL - padR);
+      const sy = y => H - padB - ((y - minY) / Math.max(1e-6, maxY - minY)) * (H - padT - padB);
+
+      let out = `<line x1="${padL}" y1="${H - padB}" x2="${W - padR}" y2="${H - padB}" stroke="#334155" />`;
+      out += `<line x1="${padL}" y1="${padT}" x2="${padL}" y2="${H - padB}" stroke="#334155" />`;
+      for (let i = 0; i <= 4; i++) {
+        const vx = minX + (maxX - minX) * i / 4;
+        const vy = minY + (maxY - minY) * i / 4;
+        out += `<text x="${sx(vx)}" y="${H - padB + 16}" text-anchor="middle" fill="#8ea0b8" font-size="10">${Math.round(vx/1000)}k</text>`;
+        out += `<line x1="${padL}" y1="${sy(vy)}" x2="${W - padR}" y2="${sy(vy)}" stroke="#1e293b" stroke-dasharray="3,4" />`;
+        out += `<text x="${padL - 8}" y="${sy(vy) + 3}" text-anchor="end" fill="#8ea0b8" font-size="10">${fmt(vy, 2)}</text>`;
+      }
+      out += `<text x="${(padL + W - padR)/2}" y="${H - 10}" text-anchor="middle" fill="#cbd5e1" font-size="11">Area (µm²)</text>`;
+      out += `<text x="16" y="${(padT + H - padB)/2}" text-anchor="middle" fill="#cbd5e1" font-size="11" transform="rotate(-90 16 ${(padT + H - padB)/2})">${esc(yKey)}</text>`;
+
+      for (const p of pts) {
+        const c = statusColor[p.run.status] || "#38bdf8";
+        const r = p.run.status === "accepted" ? 7 : 5.5;
+        out += `<g class="point" data-run-id="${p.run.run_id}">`;
+        out += `<circle cx="${sx(p.x)}" cy="${sy(p.y)}" r="${r}" fill="${c}" stroke="#0b1018" stroke-width="1.5" />`;
+        out += `<text x="${sx(p.x) + 9}" y="${sy(p.y) + 4}" fill="#e2e8f0" font-size="10">#${p.run.run_id} ${esc((p.run.hypothesis_id || "").slice(0, 14))}</text>`;
+        out += `</g>`;
+      }
+      svg.innerHTML = out;
+      svg.querySelectorAll(".point").forEach(el => {
+        el.addEventListener("click", () => showRunDetail(Number(el.dataset.runId)));
+      });
+    }
+
+    function renderTimeline() {
+      const box = document.getElementById("timeline");
+      document.getElementById("timelineCount").textContent = `${state.events.length} events`;
+      if (!state.events.length) {
+        box.innerHTML = `<div class="muted">No guardrail or rollback events recorded yet.</div>`;
+        return;
+      }
+      box.innerHTML = state.events.map(e => `
+        <div class="event ${esc(e.severity)}">
+          <div class="event-title">
+            <span>#${e.run_id} · <span class="mono">${esc(e.rule_id)}</span></span>
+            <span class="badge ${e.severity === 'block' ? 'blocked' : 'rejected'}">${esc(e.severity)}</span>
+          </div>
+          <div>${esc(e.message)}</div>
+          <div class="muted mono" style="margin-top:4px;font-size:11px;">${esc(e.file_path || "")}</div>
+        </div>
+      `).join("");
+    }
+
+    function renderRuns() {
+      const f = document.getElementById("statusFilter").value;
+      const body = document.getElementById("runsBody");
+      const filtered = state.runs.filter(r => !f || r.status === f);
+      body.innerHTML = filtered.map(r => {
+        const s = r.signoff_metrics || {};
+        const p = r.proxy_metrics || {};
+        const area = s.area_um2 ?? p.area_um2;
+        return `
+          <tr data-run-id="${r.run_id}">
+            <td class="mono">#${r.run_id}</td>
+            <td class="mono">${esc(r.hypothesis_id || "—")}</td>
+            <td>${esc(r.stage)}</td>
+            <td><span class="badge ${esc(r.status)}">${esc(r.status)}</span></td>
+            <td class="mono">${fmt(area, 1)}</td>
+            <td class="mono">${fmt(s.total_power_mw, 3)}</td>
+            <td class="mono">${fmt(s.wns_ns, 3)}</td>
+            <td class="mono">${s.drc_count === null || s.drc_count === undefined ? "—" : s.drc_count}</td>
+            <td class="mono muted">${esc(r.worker_id || "—")}</td>
+            <td><a class="link-btn" href="/api/v1/runs/${r.run_id}/evidence" onclick="event.stopPropagation()">tar.gz</a></td>
+          </tr>`;
+      }).join("");
+      body.querySelectorAll("tr").forEach(tr => tr.addEventListener("click", () => showRunDetail(Number(tr.dataset.runId))));
+    }
+
+    async function showRunDetail(runId) {
+      const [run, preview, arts] = await Promise.all([
+        apiFetch(`/api/v1/runs/${runId}`),
+        apiFetch(`/api/v1/runs/${runId}/klayout-preview`),
+        apiFetch(`/api/v1/runs/${runId}/artifacts`),
+      ]);
+      document.getElementById("detailTitle").textContent = `Run #${run.run_id} — ${run.hypothesis_id || "unnamed"} (${run.status})`;
+      document.getElementById("detailGrid").innerHTML = `
+        <div><span class="kpi-label">Stage / Worker</span><div class="mono">${esc(run.stage)} / ${esc(run.worker_id || "—")}</div></div>
+        <div><span class="kpi-label">Reason</span><div>${esc(run.reason || "—")}</div></div>
+        <div><span class="kpi-label">LLM Prompt Digest</span><div class="mono" style="font-size:11px;word-break:break-all;">${esc(run.llm_prompt_digest || "—")}</div></div>
+        <div><span class="kpi-label">Config</span><div class="mono" style="font-size:11px;">${esc(JSON.stringify(run.config || {}))}</div></div>
+      `;
+      const links = [
+        `<a class="link-btn" href="${preview.evidence_url}">Download evidence_pack.tar.gz</a>`,
+        ...arts.artifacts.map(a => `<a class="link-btn" href="${a.download_url}">${esc(a.filename)}</a>`),
+      ];
+      document.getElementById("detailLinks").innerHTML = links.join("");
+      document.getElementById("klayoutCmd").textContent = preview.klayout_command;
+      document.getElementById("klayoutNote").textContent = preview.note;
+      document.getElementById("detailCard").style.display = "block";
+    }
+
+    async function connectKey() {
+      const key = document.getElementById("apiKeyInput").value.trim();
+      if (!key) return;
+      state.apiKey = key;
+      try {
+        const me = await apiFetch("/api/v1/me");
+        state.role = me.role;
+        const badge = document.getElementById("modeBadge");
+        badge.className = "badge auth";
+        badge.textContent = `${me.org_slug} · ${me.role}`;
+        document.getElementById("quotaInfo").textContent = `Quota: ${me.quota.runs_today}/${me.quota.max_runs_per_day} today · ${me.quota.active_jobs}/${me.quota.max_concurrent_jobs} active`;
+        document.getElementById("enqueueBtn").disabled = !["engineer", "admin"].includes(me.role);
+        document.getElementById("enqueueStatus").textContent = "Authenticated successfully.";
+      } catch (err) {
+        state.apiKey = "";
+        state.role = null;
+        document.getElementById("enqueueBtn").disabled = true;
+        document.getElementById("enqueueStatus").textContent = `Auth failed: ${err.message}`;
+      }
+    }
+
+    async function enqueueJob() {
+      const btn = document.getElementById("enqueueBtn");
+      const statusEl = document.getElementById("enqueueStatus");
+      btn.disabled = true;
+      try {
+        const body = {
+          stage: document.getElementById("jobStage").value,
+          mode: "smoke",
+          precision_bits: Number(document.getElementById("jobPrecision").value),
+          num_lanes: Number(document.getElementById("jobLanes").value),
+          vec_len: Number(document.getElementById("jobVec").value),
+          arch_sel: Number(document.getElementById("jobArch").value),
+          probe_clock_relax: document.getElementById("jobProbe").value === "1",
+        };
+        const res = await apiFetch("/api/v1/runs", { method: "POST", body: JSON.stringify(body) });
+        statusEl.textContent = `Queued run #${res.run_id} (task ${res.task_id}) — polling for completion...`;
+        for (let i = 0; i < 30; i++) {
+          await new Promise(r => setTimeout(r, 750));
+          const updated = await apiFetch(`/api/v1/runs/${res.run_id}`);
+          if (!["pending", "running"].includes(updated.status)) {
+            statusEl.textContent = `Run #${res.run_id} finished: ${updated.status} — ${updated.reason || ""}`;
+            await loadAll();
+            await showRunDetail(res.run_id);
+            break;
+          }
+        }
+      } catch (err) {
+        statusEl.textContent = `Enqueue failed: ${err.message}`;
+      } finally {
+        btn.disabled = !["engineer", "admin"].includes(state.role);
+      }
+    }
+
+    document.getElementById("authBtn").addEventListener("click", connectKey);
+    document.getElementById("refreshBtn").addEventListener("click", loadAll);
+    document.getElementById("enqueueBtn").addEventListener("click", enqueueJob);
+    document.getElementById("yAxisSelect").addEventListener("change", renderPareto);
+    document.getElementById("stageSelect").addEventListener("change", renderPareto);
+    document.getElementById("statusFilter").addEventListener("change", renderRuns);
+    loadAll();
+  </script>
+</body>
+</html>

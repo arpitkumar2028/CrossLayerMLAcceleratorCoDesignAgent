@@ -94,6 +94,7 @@ def execute_worker_job_impl(
             config=config,
             status="running",
             sweep_id=sweep_id,
+            org_id=payload.get("org_id"),
             parent_run_id=payload.get("parent_run_id"),
             hypothesis_id=payload.get("hypothesis_id"),
             git_branch=payload.get("git_branch"),

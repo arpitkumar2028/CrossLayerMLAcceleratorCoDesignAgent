@@ -48,6 +48,9 @@ class Sweep(Base):
     )
 
     sweep_id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    org_id: Mapped[int | None] = mapped_column(
+        Integer, ForeignKey("organizations.org_id", ondelete="SET NULL"), nullable=True
+    )
     name: Mapped[str] = mapped_column(String(128), nullable=False)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=_utcnow)
     updated_at: Mapped[datetime] = mapped_column(
@@ -96,6 +99,9 @@ class Run(Base):
     sweep_id: Mapped[int | None] = mapped_column(
         Integer, ForeignKey("sweeps.sweep_id", ondelete="SET NULL"), nullable=True
     )
+    org_id: Mapped[int | None] = mapped_column(
+        Integer, ForeignKey("organizations.org_id", ondelete="SET NULL"), nullable=True
+    )
     parent_run_id: Mapped[int | None] = mapped_column(
         Integer, ForeignKey("runs.run_id", ondelete="SET NULL"), nullable=True
     )
@@ -137,6 +143,7 @@ class Run(Base):
             "run_id": self.run_id,
             "created_at": self.created_at,
             "sweep_id": self.sweep_id,
+            "org_id": self.org_id,
             "parent_run_id": self.parent_run_id,
             "hypothesis_id": self.hypothesis_id,
             "stage": self.stage,
@@ -230,3 +237,98 @@ class GuardrailEvent(Base):
             "message": self.message,
             "evidence": self.evidence,
         }
+
+
+class Organization(Base):
+    """Tenant organization owning API keys, quotas, runs, and webhooks."""
+
+    __tablename__ = "organizations"
+    __table_args__ = (
+        CheckConstraint("max_runs_per_day >= 1", name="ck_orgs_max_runs_pos"),
+        CheckConstraint("max_concurrent_jobs >= 1", name="ck_orgs_max_conc_pos"),
+    )
+
+    org_id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    slug: Mapped[str] = mapped_column(String(64), unique=True, nullable=False)
+    name: Mapped[str] = mapped_column(String(128), nullable=False)
+    max_runs_per_day: Mapped[int] = mapped_column(Integer, nullable=False, default=100)
+    max_concurrent_jobs: Mapped[int] = mapped_column(Integer, nullable=False, default=4)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=_utcnow)
+
+    api_keys: Mapped[list[ApiKey]] = relationship(
+        "ApiKey", back_populates="org", cascade="all, delete-orphan"
+    )
+    webhooks: Mapped[list[Webhook]] = relationship(
+        "Webhook", back_populates="org", cascade="all, delete-orphan"
+    )
+
+
+class ApiKey(Base):
+    """SHA-256-hashed API key with RBAC role (`viewer`, `engineer`, `admin`)."""
+
+    __tablename__ = "api_keys"
+    __table_args__ = (
+        CheckConstraint("role IN ('viewer', 'engineer', 'admin')", name="ck_api_keys_role"),
+        Index("idx_api_keys_org", "org_id"),
+    )
+
+    key_id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    org_id: Mapped[int] = mapped_column(
+        Integer, ForeignKey("organizations.org_id", ondelete="CASCADE"), nullable=False
+    )
+    name: Mapped[str] = mapped_column(String(128), nullable=False)
+    key_prefix: Mapped[str] = mapped_column(String(16), nullable=False)
+    key_hash: Mapped[str] = mapped_column(String(64), unique=True, nullable=False)
+    role: Mapped[str] = mapped_column(String(16), nullable=False, default="viewer")
+    revoked: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=_utcnow)
+    last_used_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+
+    org: Mapped[Organization] = relationship("Organization", back_populates="api_keys")
+
+
+class Webhook(Base):
+    """Per-organization HMAC-signed webhook subscription."""
+
+    __tablename__ = "webhooks"
+    __table_args__ = (Index("idx_webhooks_org", "org_id"),)
+
+    webhook_id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    org_id: Mapped[int] = mapped_column(
+        Integer, ForeignKey("organizations.org_id", ondelete="CASCADE"), nullable=False
+    )
+    url: Mapped[str] = mapped_column(String(1024), nullable=False)
+    signing_secret: Mapped[str] = mapped_column(String(128), nullable=False)
+    events_csv: Mapped[str] = mapped_column(
+        String(256), nullable=False, default="run.accepted,run.blocked,run.reverted,run.error"
+    )
+    active: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=_utcnow)
+
+    org: Mapped[Organization] = relationship("Organization", back_populates="webhooks")
+    deliveries: Mapped[list[WebhookDelivery]] = relationship(
+        "WebhookDelivery", back_populates="webhook", cascade="all, delete-orphan"
+    )
+
+
+class WebhookDelivery(Base):
+    """Audit log of every webhook dispatch attempt."""
+
+    __tablename__ = "webhook_deliveries"
+    __table_args__ = (Index("idx_webhook_deliveries_hook", "webhook_id"),)
+
+    delivery_id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    webhook_id: Mapped[int] = mapped_column(
+        Integer, ForeignKey("webhooks.webhook_id", ondelete="CASCADE"), nullable=False
+    )
+    run_id: Mapped[int | None] = mapped_column(
+        Integer, ForeignKey("runs.run_id", ondelete="SET NULL"), nullable=True
+    )
+    event_type: Mapped[str] = mapped_column(String(64), nullable=False)
+    status_code: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    ok: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    error: Mapped[str | None] = mapped_column(Text, nullable=True)
+    signature_sha256: Mapped[str] = mapped_column(String(64), nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=_utcnow)
+
+    webhook: Mapped[Webhook] = relationship("Webhook", back_populates="deliveries")
