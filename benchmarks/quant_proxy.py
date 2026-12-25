@@ -161,11 +161,47 @@ def evaluate_quantization(
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Evaluate UCI Digits 10-class quantization proxy.")
+    parser.add_argument("--check", action="store_true", help="Print dataset metadata and full bit-width accuracy curve")
     parser.add_argument("--precision", type=int, choices=(1, 4, 8), default=4)
     parser.add_argument("--sparsity-mode", choices=("dense", "zero_skip"), default="dense")
     parser.add_argument("--sparsity-ratio", type=float, default=0.0)
     parser.add_argument("--lanes", type=int, default=8)
     args = parser.parse_args(argv)
+    if args.check:
+        digits = load_digits()
+        curve = [
+            evaluate_quantization(precision_bits=8, sparsity_mode="dense", num_lanes=args.lanes),
+            evaluate_quantization(precision_bits=4, sparsity_mode="dense", num_lanes=args.lanes),
+            evaluate_quantization(precision_bits=4, sparsity_mode="zero_skip", sparsity_ratio=0.5, num_lanes=args.lanes),
+            evaluate_quantization(precision_bits=1, sparsity_mode="dense", num_lanes=args.lanes),
+        ]
+        print(
+            json.dumps(
+                {
+                    "dataset": "uci_digits_10class_v1",
+                    "total_samples": int(digits.data.shape[0]),
+                    "features": int(digits.data.shape[1]),
+                    "classes": int(len(np.unique(digits.target))),
+                    "test_samples": curve[0]["test_samples"],
+                    "fp32_accuracy": curve[0]["fp32_accuracy"],
+                    "curve": [
+                        {
+                            "precision_bits": p,
+                            "sparsity_mode": m,
+                            "quant_accuracy": row["quant_accuracy"],
+                            "accuracy_drop_pct": row["accuracy_drop_pct"],
+                            "measured_sparsity": row["measured_sparsity"],
+                        }
+                        for (p, m), row in zip(
+                            [(8, "dense"), (4, "dense"), (4, "zero_skip_0.5"), (1, "dense")],
+                            curve,
+                        )
+                    ],
+                },
+                indent=2,
+            )
+        )
+        return 0
     print(
         json.dumps(
             evaluate_quantization(

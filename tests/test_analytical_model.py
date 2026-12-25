@@ -38,3 +38,32 @@ def test_banking_reduces_contention_and_flags_macro_hotspot():
     )
     assert bad_fp.metrics["floorplan_ok"] is False
     assert bad_fp.floorplan_guardrail["passed"] is False
+
+
+def test_analytical_loads_fitted_regressions(tmp_path):
+    import json
+
+    cal_file = tmp_path / "cal.json"
+    cal_file.write_text(
+        json.dumps(
+            {
+                "physical_regressions": {
+                    "power_mw_from_area_um2": {"slope": 0.00003, "intercept": 2.0},
+                    "wirelength_um_from_inst_count": {"slope": 20.0, "intercept": -1000.0},
+                }
+            }
+        ),
+        encoding="utf-8",
+    )
+    est = estimate_cross_layer(
+        precision_bits=4,
+        num_lanes=8,
+        vec_len=16,
+        arch_sel=1,
+        area_um2=100_000.0,
+        cell_count=5_000,
+        calibration_json=cal_file,
+    )
+    assert est.metrics["regression_fitted"] is True
+    assert est.metrics["est_avg_power_mw"] == 5.0
+    assert est.metrics["est_wirelength_um"] == 99_000.0

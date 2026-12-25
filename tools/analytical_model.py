@@ -6,7 +6,9 @@ so they are never confused with parsed EDA signoff metrics.
 
 from __future__ import annotations
 
+import json
 from dataclasses import dataclass
+from pathlib import Path
 from typing import Any
 
 from policies.guardrails import check_macro_floorplan
@@ -29,6 +31,18 @@ class AnalyticalEstimate:
     floorplan_guardrail: dict[str, Any]
 
 
+def load_fitted_regressions(calibration_json: Path | str | None) -> dict[str, Any] | None:
+    """Load OLS physical regressions emitted by `tools.calibrate_proxy` if present."""
+    if not calibration_json:
+        return None
+    path = Path(calibration_json)
+    if not path.is_file():
+        return None
+    raw = json.loads(path.read_text(encoding="utf-8"))
+    regs = raw.get("physical_regressions")
+    return regs if isinstance(regs, dict) else None
+
+
 def estimate_cross_layer(
     *,
     precision_bits: int,
@@ -48,6 +62,7 @@ def estimate_cross_layer(
     min_channel_um: float = 25.0,
     max_macro_utilization: float = 0.65,
     required_min_channel_um: float = 20.0,
+    calibration_json: Path | str | None = None,
 ) -> AnalyticalEstimate:
     """Estimate energy, SRAM banking, Wishbone B4 contention, and congestion."""
     if precision_bits not in _MAC_BASE_PJ_BY_BITS:
@@ -102,6 +117,18 @@ def estimate_cross_layer(
     total_energy_pj = mac_pj + ff_pj + sram_pj + bus_pj
     # Dimensional analysis: 1 pJ / 1 ns = 1 mW (average dynamic power at 15 ns clock)
     est_avg_power_mw = total_energy_pj / max(1e-6, est_total_cycles * 15.0)
+    est_wirelength_um: float | None = None
+    regs = load_fitted_regressions(calibration_json)
+    regression_fitted = False
+    if regs:
+        pwr_fit = regs.get("power_mw_from_area_um2")
+        if area_um2 is not None and isinstance(pwr_fit, dict) and isinstance(pwr_fit.get("slope"), (int, float)):
+            est_avg_power_mw = max(0.0, float(pwr_fit["slope"]) * float(area_um2) + float(pwr_fit.get("intercept", 0.0)))
+            regression_fitted = True
+        wl_fit = regs.get("wirelength_um_from_inst_count")
+        if cell_count is not None and isinstance(wl_fit, dict) and isinstance(wl_fit.get("slope"), (int, float)):
+            est_wirelength_um = max(0.0, float(wl_fit["slope"]) * float(cell_count) + float(wl_fit.get("intercept", 0.0)))
+            regression_fitted = True
 
     # --- Area & routing congestion proxy ---
     logic_area = float(area_um2) if area_um2 is not None else float(total_macs * 40.0 * precision_bits)
@@ -142,6 +169,8 @@ def estimate_cross_layer(
         "est_bus_energy_pj": round(bus_pj, 4),
         "est_total_energy_pj": round(total_energy_pj, 4),
         "est_avg_power_mw": round(est_avg_power_mw, 4),
+        "est_wirelength_um": round(est_wirelength_um, 2) if est_wirelength_um is not None else None,
+        "regression_fitted": regression_fitted,
         "est_macro_area_um2": round(total_macro_area, 2),
         "est_die_area_um2": round(est_die_area_with_macros, 2),
         "est_macro_util": round(est_macro_util, 4),
