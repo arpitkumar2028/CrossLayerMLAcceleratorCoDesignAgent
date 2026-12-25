@@ -26,8 +26,16 @@ dev = [
 [project.scripts]
 codesign-worker = "codesign_worker.cli:main"
 
+[tool.setuptools]
+include-package-data = true
+
 [tool.setuptools.packages.find]
 include = ["codesign_worker*", "tools*", "policies*", "memory*", "agents*", "benchmarks*"]
+
+[tool.setuptools.package-data]
+memory = ["*.sql"]
+agents = ["prompts/*.md"]
+benchmarks = ["macros/*.json", "baseline/*.json", "baseline/*.md"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
