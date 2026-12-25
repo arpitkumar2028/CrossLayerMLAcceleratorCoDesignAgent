@@ -51,24 +51,7 @@ COPY tests /app/tests
 RUN /opt/codesign-venv/bin/pip install --no-deps /app
 
 # Record exact pinned tool versions for reproducible audit logs
-RUN /opt/codesign-venv/bin/python -c '\
-import json, subprocess; \
-def ver(cmd): \
-    p = subprocess.run(cmd, text=True, capture_output=True); \
-    return (p.stdout or p.stderr).strip().splitlines()[0] if p.returncode == 0 else "error"; \
-info = { \
-    "openlane": __import__("openlane").__version__, \
-    "cocotb": __import__("cocotb").__version__, \
-    "pydantic": __import__("pydantic").__version__, \
-    "yosys": ver(["yosys", "-V"]), \
-    "openroad": ver(["openroad", "-version"]), \
-    "magic": ver(["magic", "--version"]), \
-    "klayout": ver(["klayout", "-v"]), \
-    "verilator": ver(["verilator", "--version"]), \
-    "iverilog": ver(["iverilog", "-V"]), \
-}; \
-open("/etc/codesign-worker-versions.json", "w").write(json.dumps(info, indent=2, sort_keys=True) + "\n"); \
-print(json.dumps(info, indent=2, sort_keys=True))'
+RUN /opt/codesign-venv/bin/python -c 'import json, subprocess; ver = lambda cmd: (lambda p: (p.stdout or p.stderr).strip().splitlines()[0] if p.returncode == 0 else "error")(subprocess.run(cmd, text=True, capture_output=True)); info = {"openlane": __import__("openlane").__version__, "cocotb": __import__("cocotb").__version__, "pydantic": __import__("pydantic").__version__, "yosys": ver(["yosys", "-V"]), "openroad": ver(["openroad", "-version"]), "magic": ver(["magic", "--version"]), "klayout": ver(["klayout", "-v"]), "verilator": ver(["verilator", "--version"]), "iverilog": ver(["iverilog", "-V"])}; open("/etc/codesign-worker-versions.json", "w").write(json.dumps(info, indent=2, sort_keys=True) + "\n"); print(json.dumps(info, indent=2, sort_keys=True))'
 
 # Create read-only PDK mount point and non-privileged work area
 RUN mkdir -p /pdk /work && chmod 555 /pdk
