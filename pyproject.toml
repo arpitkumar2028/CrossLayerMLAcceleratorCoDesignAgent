@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "codesign-worker"
-version = "0.1.0"
+version = "1.0.0"
 description = "Standalone hardened EDA worker library & closed-loop ML-accelerator co-design engine (Quantization <-> RTL <-> Macro <-> Physical Design)."
 readme = "README.md"
 requires-python = ">=3.10"
@@ -49,6 +49,7 @@ api = [
 ]
 
 [project.scripts]
+codesign = "codesign_worker.cli:main"
 codesign-worker = "codesign_worker.cli:main"
 codesign-api = "codesign_api.app:main"
 

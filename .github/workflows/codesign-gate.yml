@@ -1,0 +1,88 @@
+name: Co-Design PR Gate
+
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  verify-and-gate:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 15
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Python 3.11
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Install codesign-worker (no PDK required)
+        run: |
+          python -m pip install --upgrade pip
+          pip install -e ".[phase_d,api,dev]"
+
+      - name: Secret hygiene check
+        run: |
+          if git grep -nE "gsk_[A-Za-z0-9]{16,}|AIza[A-Za-z0-9_-]{20,}|BEGIN .* PRIVATE KEY"; then
+            echo "::error::Potential secret detected in tracked files!"
+            exit 1
+          fi
+
+      - name: Run unit test suite
+        run: pytest tests/ -q
+
+      - name: Validate seccomp profile JSON
+        run: python -c "import json; d=json.load(open('security/seccomp-eda.json')); assert d['defaultAction']=='SCMP_ACT_ALLOW' and d['syscalls']"
+
+      - name: Run reproducible `codesign gate` PR regression checks
+        run: |
+          mkdir -p ci_reports
+          # 1. Passing candidate PR must exit 0
+          codesign gate \
+            --baseline benchmarks/ci_samples/baseline.json \
+            --candidate benchmarks/ci_samples/pr_pass.json \
+            --max-area-delta-pct 5.0 \
+            --out-json ci_reports/pr_pass.json \
+            --out-md ci_reports/pr_pass.md
+
+          # 2. WNS regression PR must exit 3 (PPA_REGRESSION)
+          set +e
+          codesign gate \
+            --baseline benchmarks/ci_samples/baseline.json \
+            --candidate benchmarks/ci_samples/pr_fail_wns.json \
+            --out-json ci_reports/pr_fail_wns.json \
+            --out-md ci_reports/pr_fail_wns.md
+          rc=$?
+          set -e
+          test "$rc" -eq 3
+
+          # 3. Unwaived DRC delta PR must exit 2 (GUARDRAIL_BLOCK)
+          set +e
+          codesign gate \
+            --baseline benchmarks/ci_samples/baseline.json \
+            --candidate benchmarks/ci_samples/pr_fail_drc.json \
+            --out-json ci_reports/pr_fail_drc.json \
+            --out-md ci_reports/pr_fail_drc.md
+          rc=$?
+          set -e
+          test "$rc" -eq 2
+
+          # 4. Validly waived DRC delta PR must exit 0
+          codesign gate \
+            --baseline benchmarks/ci_samples/baseline.json \
+            --candidate benchmarks/ci_samples/pr_fail_drc.json \
+            --waivers benchmarks/ci_samples/waivers.json \
+            --out-json ci_reports/pr_waived_drc.json \
+            --out-md ci_reports/pr_waived_drc.md
+
+      - name: Upload PR gate reports
+        uses: actions/upload-artifact@v4
+        with:
+          name: codesign-gate-reports
+          path: ci_reports/

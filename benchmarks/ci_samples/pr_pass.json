@@ -1,0 +1,10 @@
+{
+  "name": "pr_pass_compact_tile",
+  "clock_period_ns": 15.0,
+  "area_um2": 39100.0,
+  "wns_ns": 4.82,
+  "tns_ns": 0.0,
+  "total_power_mw": 2.31,
+  "drc_count": 0,
+  "lvs_error_count": 0
+}

@@ -54,7 +54,7 @@ services:
     build:
       context: .
       dockerfile: Dockerfile.api
-    image: codesign-api:0.1.0
+    image: codesign-api:1.0.0
     environment:
       DATABASE_URL: postgresql+psycopg://${POSTGRES_USER:-codesign}:${POSTGRES_PASSWORD:-codesign_dev}@postgres:5432/${POSTGRES_DB:-codesign}
       REDIS_URL: redis://redis:6379/0
@@ -74,6 +74,13 @@ services:
     ports:
       - "8000:8000"
     mem_limit: 512m
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+      - seccomp:./security/seccomp-eda.json
+    tmpfs:
+      - /tmp:rw,nosuid,size=256m
     depends_on:
       postgres:
         condition: service_healthy
@@ -102,6 +109,14 @@ services:
       S3_SECRET_ACCESS_KEY: ${S3_SECRET_ACCESS_KEY:-codesignadmin123}
       S3_AUTO_CREATE_BUCKET: "1"
     mem_limit: 1024m
+    user: "10001:10001"
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+      - seccomp:./security/seccomp-eda.json
+    tmpfs:
+      - /tmp:rw,nosuid,size=512m
     depends_on:
       postgres:
         condition: service_healthy
@@ -109,6 +124,23 @@ services:
         condition: service_healthy
       s3:
         condition: service_started
+
+  # Air-gapped EDA sandbox profile (egress completely disabled via `network_mode: none`).
+  # Invoke explicitly: `docker compose --profile eda-isolated run --rm eda-sandbox smoke`
+  eda-sandbox:
+    profiles: ["eda-isolated"]
+    image: codesign-worker:openlane2.3.10
+    network_mode: "none"
+    read_only: true
+    user: "10001:10001"
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+      - seccomp:./security/seccomp-eda.json
+    tmpfs:
+      - /tmp:rw,noexec,nosuid,size=512m
+    command: ["smoke"]
 
 volumes:
   codesign_pgdata:

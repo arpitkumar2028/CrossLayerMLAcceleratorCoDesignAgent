@@ -1,0 +1,10 @@
+{
+  "name": "pr_fail_unwaived_drc",
+  "clock_period_ns": 15.0,
+  "area_um2": 41000.0,
+  "wns_ns": 4.6,
+  "tns_ns": 0.0,
+  "total_power_mw": 2.48,
+  "drc_count": 3,
+  "lvs_error_count": 0
+}

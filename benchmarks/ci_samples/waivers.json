@@ -1,0 +1,10 @@
+{
+  "waivers": [
+    {
+      "check": "drc_count",
+      "reason": "Known transient metal1 spacing waiver tracked in issue #42 (non-production macro test).",
+      "approved_by": "silicon-lead",
+      "expires_on": "2099-12-31"
+    }
+  ]
+}

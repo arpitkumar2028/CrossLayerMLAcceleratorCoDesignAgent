@@ -173,6 +173,16 @@ def build_parser() -> argparse.ArgumentParser:
     p_ver = sub.add_parser("verify-evidence", help="Verify an evidence_pack.tar.gz bundle")
     p_ver.add_argument("bundle_path")
 
+    # Phase F: CI/CD PR regression gate (`codesign gate`)
+    p_gate = sub.add_parser("gate", help="Block PRs on WNS regression or unwaived DRC/LVS deltas")
+    p_gate.add_argument("--baseline", required=True, help="Baseline signoff JSON report")
+    p_gate.add_argument("--candidate", required=True, help="Candidate PR signoff JSON report")
+    p_gate.add_argument("--waivers", default=None, help="Optional JSON waivers file")
+    p_gate.add_argument("--wns-tolerance-ns", type=float, default=0.0)
+    p_gate.add_argument("--max-area-delta-pct", type=float, default=None)
+    p_gate.add_argument("--out-json", default=None)
+    p_gate.add_argument("--out-md", default=None)
+
     return parser
 
 
@@ -273,6 +283,21 @@ def main(argv: list[str] | None = None) -> int:
         report = verify_evidence_bundle(args.bundle_path)
         print(json.dumps(report, indent=2, sort_keys=True))
         return int(ExitCode.PASS if report["valid"] else ExitCode.ERROR)
+
+    if args.cmd == "gate":
+        from codesign_worker.gate import run_gate_from_files
+
+        res = run_gate_from_files(
+            args.baseline,
+            args.candidate,
+            waivers_path=args.waivers,
+            wns_tolerance_ns=args.wns_tolerance_ns,
+            max_area_delta_pct=args.max_area_delta_pct,
+            out_json=args.out_json,
+            out_md=args.out_md,
+        )
+        print(json.dumps(res.to_dict(), indent=2, sort_keys=True))
+        return int(res.exit_code)
 
     return int(ExitCode.ERROR)
 

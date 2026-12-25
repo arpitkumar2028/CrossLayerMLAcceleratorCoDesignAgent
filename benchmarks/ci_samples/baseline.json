@@ -1,0 +1,10 @@
+{
+  "name": "p1_l8_v16_a1_parallel_tree",
+  "clock_period_ns": 15.0,
+  "area_um2": 40441.3,
+  "wns_ns": 4.539,
+  "tns_ns": 0.0,
+  "total_power_mw": 2.456,
+  "drc_count": 0,
+  "lvs_error_count": 0
+}

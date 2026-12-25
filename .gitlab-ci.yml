@@ -1,0 +1,35 @@
+# GitLab CI template for on-prem & air-gapped teams.
+stages:
+  - test
+  - gate
+
+variables:
+  PIP_NO_CACHE_DIR: "1"
+
+unit_tests:
+  stage: test
+  image: python:3.11-slim
+  script:
+    - pip install -e ".[phase_d,api,dev]"
+    - pytest tests/ -q
+    - python -c "import json; d=json.load(open('security/seccomp-eda.json')); assert d['defaultAction']=='SCMP_ACT_ALLOW' and d['syscalls']"
+
+codesign_pr_gate:
+  stage: gate
+  image: python:3.11-slim
+  script:
+    - pip install -e ".[phase_d,api,dev]"
+    - mkdir -p ci_reports
+    - codesign gate --baseline benchmarks/ci_samples/baseline.json --candidate benchmarks/ci_samples/pr_pass.json --max-area-delta-pct 5.0 --out-json ci_reports/pr_pass.json --out-md ci_reports/pr_pass.md
+    - |
+      set +e
+      codesign gate --baseline benchmarks/ci_samples/baseline.json --candidate benchmarks/ci_samples/pr_fail_wns.json --out-json ci_reports/pr_fail_wns.json
+      test $? -eq 3
+      codesign gate --baseline benchmarks/ci_samples/baseline.json --candidate benchmarks/ci_samples/pr_fail_drc.json --out-json ci_reports/pr_fail_drc.json
+      test $? -eq 2
+      set -e
+    - codesign gate --baseline benchmarks/ci_samples/baseline.json --candidate benchmarks/ci_samples/pr_fail_drc.json --waivers benchmarks/ci_samples/waivers.json --out-json ci_reports/pr_waived_drc.json
+  artifacts:
+    when: always
+    paths:
+      - ci_reports/

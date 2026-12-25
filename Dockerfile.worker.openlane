@@ -53,6 +53,7 @@ COPY policies /app/policies
 COPY memory /app/memory
 COPY agents /app/agents
 COPY benchmarks /app/benchmarks
+COPY security /app/security
 COPY tests /app/tests
 
 RUN /opt/codesign-venv/bin/pip install --no-deps /app
@@ -63,9 +64,13 @@ RUN /opt/codesign-venv/bin/python -c 'import json, subprocess; ver = lambda cmd:
 # Expose Nix libstdc++/zlib for wheel C-extensions (numpy/scipy/scikit-learn)
 ENV LD_LIBRARY_PATH="/nix/store/xvzz97yk73hw03v5dhhz3j47ggwf1yq1-gcc-13.2.0-lib/lib:/nix/store/lv6nackqis28gg7l2ic43f6nk52hb39g-zlib-1.3.1/lib"
 
-# Create read-only PDK mount point and non-privileged work area
-RUN mkdir -p /pdk /work && chmod 555 /pdk
+# Create non-root worker account (uid/gid 10001), read-only PDK mount, and writable work area
+RUN mkdir -p /pdk /work && chmod 555 /pdk \
+ && (grep -q '^codesign:' /etc/group || echo 'codesign:x:10001:' >> /etc/group) \
+ && (grep -q '^codesign:' /etc/passwd || echo 'codesign:x:10001:10001:codesign:/work:/bin/false' >> /etc/passwd) \
+ && chown -R 10001:10001 /work
 
+USER 10001:10001
 WORKDIR /work
 ENTRYPOINT ["codesign-worker"]
 CMD ["smoke"]

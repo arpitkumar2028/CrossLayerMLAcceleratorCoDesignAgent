@@ -65,6 +65,38 @@ def build_ro_pdk_mount(pdk_root: Path | str, container_path: str = "/pdk") -> li
     return ["-v", f"{src}:{dst}:ro"]
 
 
+def build_airgapped_docker_flags(
+    pdk_root: Path | str,
+    *,
+    seccomp_profile: Path | str = "security/seccomp-eda.json",
+    uid: int = 10001,
+    gid: int = 10001,
+    tmpfs_size: str = "512m",
+) -> list[str]:
+    """Return hardened Docker runtime flags for untrusted/air-gapped EDA execution.
+
+    Enforces: disabled egress (`--network none`), non-root UID/GID, seccomp profile,
+    dropped Linux capabilities, `no-new-privileges`, read-only rootfs, and `:ro` PDK mount.
+    """
+    seccomp_path = Path(seccomp_profile).resolve()
+    return [
+        "--network",
+        "none",
+        "--read-only",
+        "--cap-drop",
+        "ALL",
+        "--security-opt",
+        "no-new-privileges:true",
+        "--security-opt",
+        f"seccomp={seccomp_path}",
+        "--user",
+        f"{uid}:{gid}",
+        "--tmpfs",
+        f"/tmp:rw,noexec,nosuid,size={tmpfs_size}",
+        *build_ro_pdk_mount(pdk_root, "/pdk"),
+    ]
+
+
 def run_hardened(
     cmd: list[str],
     *,

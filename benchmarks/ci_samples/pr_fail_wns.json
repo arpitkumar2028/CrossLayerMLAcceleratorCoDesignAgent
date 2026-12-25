@@ -1,0 +1,10 @@
+{
+  "name": "pr_fail_wns_regression",
+  "clock_period_ns": 15.0,
+  "area_um2": 64335.5,
+  "wns_ns": -1.503,
+  "tns_ns": -53.47,
+  "total_power_mw": 5.335,
+  "drc_count": 0,
+  "lvs_error_count": 0
+}

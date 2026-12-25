@@ -19,6 +19,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
+from codesign_worker.redaction import redact_bytes, redact_secrets
 from codesign_worker.storage import (
     ALLOWED_ARTIFACT_SUFFIXES,
     ArtifactStore,
@@ -135,8 +136,8 @@ def build_evidence_bundle(
     store: ArtifactStore | None = None,
     storage_key: str | None = None,
 ) -> EvidenceBundleResult:
-    """Create a deterministic, SHA-256-indexed `evidence_pack.tar.gz` bundle."""
-    diff_bytes = diff_text.encode("utf-8")
+    """Create a deterministic, SHA-256-indexed `evidence_pack.tar.gz` bundle (secrets redacted)."""
+    diff_bytes = redact_secrets(diff_text).encode("utf-8")
     diff_sha = sha256_bytes(diff_bytes)
 
     events = list(guardrail_events or [])
@@ -170,7 +171,7 @@ def build_evidence_bundle(
     }
 
     for arcname, content in sorted(collect_artifact_files(log_dir).items()):
-        members[arcname] = (content, "artifact")
+        members[arcname] = (redact_bytes(content), "artifact")
 
     if extra_logs:
         for rel_name, content in sorted(extra_logs.items()):
@@ -178,7 +179,7 @@ def build_evidence_bundle(
             if ".." in clean.split("/") or not clean:
                 raise ValueError(f"Unsafe extra log name: {rel_name!r}")
             arcname = clean if clean.startswith("logs/") else f"logs/{clean}"
-            members[arcname] = (content, "artifact")
+            members[arcname] = (redact_bytes(content), "artifact")
 
     files_index: dict[str, dict[str, Any]] = {}
     for arcname in sorted(members):
