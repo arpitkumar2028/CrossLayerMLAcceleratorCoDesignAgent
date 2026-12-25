@@ -183,6 +183,9 @@ def build_openlane_config(
         # DRC and LVS checks/errors remain 100% enabled.
         cfg["PRIMARY_GDSII_STREAMOUT_TOOL"] = "klayout"
         cfg["MAGIC_CAPTURE_ERRORS"] = False
+        # Avoid Magic re-checking inside pre-hardened foundry OpenRAM SRAM GDS (marker layers
+        # absent from sky130A.tech); KLayout.DRC still checks the full GDS including macros.
+        cfg["MAGIC_DRC_USE_GDS"] = False
         cfg["RUN_LVS"] = True
         cfg["RUN_MAGIC_DRC"] = True
         cfg["RUN_KLAYOUT_DRC"] = True
