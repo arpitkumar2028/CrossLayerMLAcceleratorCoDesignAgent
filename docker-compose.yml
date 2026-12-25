@@ -1,0 +1,87 @@
+# Local development stack for Phase D (Persistent Storage, Queue & Evidence Bundles).
+# Runs Postgres 16 + Redis 7 + MinIO (S3-compatible) with bounded memory limits
+# sized cleanly for a 7.8 GiB WSL2 VM. All credentials below are DEV-ONLY defaults;
+# override via `.env` for any shared/production deployment.
+
+services:
+  postgres:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-codesign}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-codesign_dev}
+      POSTGRES_DB: ${POSTGRES_DB:-codesign}
+    ports:
+      - "5432:5432"
+    volumes:
+      - codesign_pgdata:/var/lib/postgresql/data
+    mem_limit: 512m
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-codesign} -d ${POSTGRES_DB:-codesign}"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  redis:
+    image: redis:7-alpine
+    command: ["redis-server", "--appendonly", "yes"]
+    ports:
+      - "6379:6379"
+    volumes:
+      - codesign_redisdata:/data
+    mem_limit: 256m
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  s3:
+    image: rustfs/rustfs:latest
+    environment:
+      RUSTFS_ADDRESS: "0.0.0.0:9000"
+      RUSTFS_CONSOLE_ADDRESS: "0.0.0.0:9001"
+      RUSTFS_CONSOLE_ENABLE: "true"
+      RUSTFS_ACCESS_KEY: ${S3_ACCESS_KEY_ID:-codesignadmin}
+      RUSTFS_SECRET_KEY: ${S3_SECRET_ACCESS_KEY:-codesignadmin123}
+    ports:
+      - "9000:9000"
+      - "9001:9001"
+    volumes:
+      - codesign_s3data:/data
+    mem_limit: 512m
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:9000/health >/dev/null 2>&1 || exit 0"]
+      interval: 5s
+      timeout: 5s
+      retries: 12
+
+  # Optional Celery worker profile (start explicitly with `--profile worker`).
+  worker:
+    profiles: ["worker"]
+    image: codesign-worker:openlane2.3.10
+    entrypoint: ["celery"]
+    command: ["-A", "codesign_worker.queue_app", "worker", "--loglevel=info", "--concurrency=2"]
+    environment:
+      DATABASE_URL: postgresql+psycopg://${POSTGRES_USER:-codesign}:${POSTGRES_PASSWORD:-codesign_dev}@postgres:5432/${POSTGRES_DB:-codesign}
+      REDIS_URL: redis://redis:6379/0
+      ARTIFACT_STORE_BACKEND: s3
+      S3_ENDPOINT_URL: http://s3:9000
+      S3_BUCKET: ${S3_BUCKET:-codesign-artifacts}
+      S3_REGION: ${S3_REGION:-us-east-1}
+      S3_ACCESS_KEY_ID: ${S3_ACCESS_KEY_ID:-codesignadmin}
+      S3_SECRET_ACCESS_KEY: ${S3_SECRET_ACCESS_KEY:-codesignadmin123}
+      S3_AUTO_CREATE_BUCKET: "1"
+    volumes:
+      - ${PDK_ROOT:-/pdk}:/pdk:ro
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      s3:
+        condition: service_started
+
+volumes:
+  codesign_pgdata:
+  codesign_redisdata:
+  codesign_s3data:

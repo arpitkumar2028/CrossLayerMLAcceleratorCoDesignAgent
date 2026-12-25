@@ -157,6 +157,22 @@ def build_parser() -> argparse.ArgumentParser:
     p_run.add_argument("stage_cmd", nargs=argparse.REMAINDER)
     p_run.set_defaults(_stage_defaults=defaults)
 
+    # Phase D: Migrations, Evidence Bundles & Queue helpers
+    p_mig = sub.add_parser("migrate", help="Run Alembic migrations (SQLite or PostgreSQL)")
+    p_mig.add_argument("--database-url", default=None)
+    p_mig.add_argument("--revision", default="head")
+
+    p_exp = sub.add_parser("export-evidence", help="Export evidence_pack.tar.gz for a run")
+    p_exp.add_argument("--run-id", required=True, type=int)
+    p_exp.add_argument("--database-url", default=None)
+    p_exp.add_argument("--diff-file", default=None)
+    p_exp.add_argument("--log-dir", default=None)
+    p_exp.add_argument("--out", required=True)
+    p_exp.add_argument("--upload", action="store_true", help="Also upload to configured ArtifactStore")
+
+    p_ver = sub.add_parser("verify-evidence", help="Verify an evidence_pack.tar.gz bundle")
+    p_ver.add_argument("bundle_path")
+
     return parser
 
 
@@ -209,6 +225,54 @@ def main(argv: list[str] | None = None) -> int:
         )
         print(json.dumps(res.model_dump(), sort_keys=True))
         return int(res.exit_code)
+
+    if args.cmd == "migrate":
+        from memory.migrate import upgrade_db
+
+        url = upgrade_db(args.database_url, args.revision)
+        print(json.dumps({"ok": True, "revision": args.revision, "database_url": url}, sort_keys=True))
+        return int(ExitCode.PASS)
+
+    if args.cmd == "export-evidence":
+        from codesign_worker.evidence import build_evidence_bundle
+        from codesign_worker.storage import build_artifact_store
+        from memory.engine import create_db_engine, get_run_with_events
+
+        engine = create_db_engine(args.database_url)
+        try:
+            run, events = get_run_with_events(engine, args.run_id)
+        finally:
+            engine.dispose()
+        diff_text = Path(args.diff_file).read_text(encoding="utf-8") if args.diff_file else ""
+        store = build_artifact_store() if args.upload else None
+        bundle = build_evidence_bundle(
+            run_id=run["run_id"],
+            sweep_id=run.get("sweep_id"),
+            worker_id=run.get("worker_id"),
+            status=run["status"],
+            stage=run["stage"],
+            config=run.get("config"),
+            proxy_metrics=run.get("proxy_metrics"),
+            signoff_metrics=run.get("signoff_metrics"),
+            git_branch=run.get("git_branch"),
+            git_commit=run.get("git_commit"),
+            diff_text=diff_text,
+            guardrail_events=events,
+            llm_prompt_digest=run.get("llm_prompt_digest"),
+            llm_response_digest=run.get("llm_response_digest"),
+            log_dir=args.log_dir or run.get("log_dir"),
+            output_path=args.out,
+            store=store,
+        )
+        print(json.dumps({"ok": True, **bundle.to_dict()}, indent=2, sort_keys=True))
+        return int(ExitCode.PASS)
+
+    if args.cmd == "verify-evidence":
+        from codesign_worker.evidence import verify_evidence_bundle
+
+        report = verify_evidence_bundle(args.bundle_path)
+        print(json.dumps(report, indent=2, sort_keys=True))
+        return int(ExitCode.PASS if report["valid"] else ExitCode.ERROR)
 
     return int(ExitCode.ERROR)
 
