@@ -1,6 +1,6 @@
 // Lint-only black-box port declaration for sky130_sram_1kbyte_1rw1r_32x256_8.
 // Simulation and OpenLane 2 signoff ALWAYS use the read-only PDK macro views.
-/* verilator lint_off UNUSEDSIGNAL */
+/* verilator lint_off UNUSED */
 /* verilator lint_off UNDRIVEN */
 module sky130_sram_1kbyte_1rw1r_32x256_8 (
 `ifdef USE_POWER_PINS
@@ -21,4 +21,4 @@ module sky130_sram_1kbyte_1rw1r_32x256_8 (
 );
 endmodule
 /* verilator lint_on UNDRIVEN */
-/* verilator lint_on UNUSEDSIGNAL */
+/* verilator lint_on UNUSED */
