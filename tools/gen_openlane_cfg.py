@@ -48,6 +48,10 @@ def build_openlane_config(
     pdk_root: Path | None = None,
     pdk: str = "sky130A",
     manifest_path: Path = DEFAULT_MANIFEST,
+    antenna_closure: bool = False,
+    antenna_iters: int = 10,
+    antenna_margin: int = 10,
+    diode_padding: int = 2,
 ) -> tuple[dict[str, Any], dict[str, Any]]:
     """Build an OpenLane 2 config dict and its macro-floorplan guardrail report."""
     if design not in ("accel_tile_wb", "accel_sram_bank_wb", "accel_top_wb"):
@@ -104,6 +108,18 @@ def build_openlane_config(
         "ERROR_ON_MAGIC_DRC": True,
         "ERROR_ON_LVS_ERROR": True,
     }
+    if antenna_closure:
+        # Active physical antenna remediation — never suppresses antenna/DRC/LVS checks.
+        cfg.update(
+            {
+                "GRT_ANTENNA_ITERS": int(antenna_iters),
+                "GRT_ANTENNA_MARGIN": int(antenna_margin),
+                "RUN_HEURISTIC_DIODE_INSERTION": True,
+                "DIODE_CELL": "sky130_fd_sc_hd__diode_2",
+                "DIODE_PADDING": int(diode_padding),
+                "RUN_ANTENNA_CHECK": True,
+            }
+        )
 
     guardrail_dict: dict[str, Any] = {"passed": True, "block_count": 0, "warn_count": 0, "violations": []}
     if macro_name and macro_count > 0:
@@ -190,6 +206,8 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--macro", default=None)
     parser.add_argument("--macro-count", type=int, default=0)
     parser.add_argument("--min-channel-um", type=float, default=80.0)
+    parser.add_argument("--antenna-closure", action="store_true", help="Enable GRT antenna repair + diode insertion")
+    parser.add_argument("--antenna-iters", type=int, default=10)
     args = parser.parse_args(argv)
 
     cfg, report = build_openlane_config(
@@ -204,6 +222,8 @@ def main(argv: list[str] | None = None) -> int:
         macro_name=args.macro,
         macro_count=args.macro_count,
         min_channel_um=args.min_channel_um,
+        antenna_closure=args.antenna_closure,
+        antenna_iters=args.antenna_iters,
     )
     if not report["passed"]:
         print(json.dumps({"ok": False, "guardrail": report}, indent=2))

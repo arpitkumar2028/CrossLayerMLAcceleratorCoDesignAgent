@@ -33,6 +33,7 @@ from memory.db import (
     record_run,
 )
 from policies.guardrails import check_diff, check_rtl_patch
+from tools.formal_equiv import run_yosys_equiv
 from tools.git_tx import (
     begin_candidate,
     commit_accept,
@@ -202,6 +203,7 @@ def run_autonomous_loop(
         "guardrail_blocked": 0,
         "hallucinated_or_invalid_patch": 0,
         "lint_failed": 0,
+        "formal_equiv_failed": 0,
         "sim_failed": 0,
         "floorplan_blocked": 0,
         "skipped_duplicate": 0,
@@ -319,9 +321,13 @@ def run_autonomous_loop(
         tx = begin_candidate(root, f"agent_{tag}_{step:02d}")
         t0 = time.monotonic()
         modified_rtl: list[Path] = []
+        gold_rtl_snapshots: dict[Path, bytes] = {}
         candidate_cfg = json.loads(cfg_path.read_text(encoding="utf-8"))
 
         if has_rtl_edit and proposal.rtl_edit is not None:
+            pre_path = (root / proposal.rtl_edit.file).resolve()
+            if pre_path.is_file():
+                gold_rtl_snapshots[pre_path] = pre_path.read_bytes()
             ok_edit, target_path, edit_msg = _apply_rtl_edit(root, proposal.rtl_edit)
             if not ok_edit:
                 elapsed = round(time.monotonic() - t0, 4)
@@ -418,6 +424,78 @@ def run_autonomous_loop(
                 }
             )
             continue
+
+        # Mandatory Yosys formal equivalence gate for `rtl_guarded` RTL edits
+        if patch_mode == "rtl_guarded" and modified_rtl and gold_rtl_snapshots:
+            import tempfile
+
+            equiv_failed_msg: str | None = None
+            equiv_file: str | None = None
+            with tempfile.TemporaryDirectory(prefix="codesign_gold_") as gold_tmp:
+                gold_dir = Path(gold_tmp)
+                for p, raw in gold_rtl_snapshots.items():
+                    (gold_dir / p.name).write_bytes(raw)
+                for rtl_name in ("accel_mac_unit.v", "accel_tile_wb.v"):
+                    src_f = root / "benchmarks" / "rtl" / rtl_name
+                    if src_f.is_file() and not (gold_dir / rtl_name).exists():
+                        (gold_dir / rtl_name).write_bytes(src_f.read_bytes())
+
+                primary = modified_rtl[0]
+                top_mod = primary.stem
+                gold_files = [gold_dir / primary.name]
+                gate_files = [primary]
+                if top_mod == "accel_tile_wb":
+                    gold_files = [gold_dir / "accel_mac_unit.v", gold_dir / "accel_tile_wb.v"]
+                    gate_files = [root / "benchmarks" / "rtl" / "accel_mac_unit.v", primary]
+                eq = run_yosys_equiv(
+                    gold_files=gold_files,
+                    gate_files=gate_files,
+                    top_module=top_mod,
+                    params={"PRECISION_BITS": 4, "NUM_LANES": 4, "VEC_LEN": 8, "ARCH_SEL": 1}
+                    if top_mod == "accel_tile_wb"
+                    else {"PRECISION_BITS": 4},
+                )
+                if eq.status == "failed":
+                    equiv_failed_msg = eq.error or "Formal equivalence mismatch."
+                    equiv_file = str(primary.relative_to(root))
+
+            if equiv_failed_msg is not None:
+                elapsed = round(time.monotonic() - t0, 4)
+                revert_candidate(tx, delete_branch=True)
+                rid = record_run(
+                    parent_run_id=proposal.parent_run_id,
+                    hypothesis_id=proposal.hypothesis_id,
+                    stage="proxy",
+                    config=candidate_cfg,
+                    wall_time_s=elapsed,
+                    git_branch=tx.candidate_branch,
+                    git_commit=None,
+                    git_diff_hash=diff_hash,
+                    status="blocked",
+                    reason=f"Formal equivalence blocked edit: {equiv_failed_msg}",
+                    db_path=db_path,
+                )
+                record_guardrail_event(
+                    run_id=rid,
+                    rule_id="FORMAL_EQUIV_FAILED",
+                    severity="block",
+                    file_path=equiv_file,
+                    message=equiv_failed_msg,
+                    db_path=db_path,
+                )
+                counts["blocked"] += 1
+                taxonomy["formal_equiv_failed"] += 1
+                trace.append(
+                    {
+                        "iter": step,
+                        "run_id": rid,
+                        "hypothesis_id": proposal.hypothesis_id,
+                        "status": "blocked",
+                        "rules": ["FORMAL_EQUIV_FAILED"],
+                        "diff_hash": diff_hash[:12],
+                    }
+                )
+                continue
 
         if not has_rtl_edit:
             tried_keys.add(dkey)
