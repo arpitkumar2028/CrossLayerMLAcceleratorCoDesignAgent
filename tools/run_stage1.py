@@ -40,6 +40,7 @@ def run_stage1_config(
     sparsity_mode: str = "dense",
     sparsity_ratio: float = 0.0,
     num_tests: int = 8,
+    synth_engine: str = "legacy",
     repo_root: Path,
     db_path: Path = DEFAULT_DB_PATH,
     parent_run_id: int | None = None,
@@ -84,9 +85,10 @@ def run_stage1_config(
         report_path=run_dir / "sim_tb.log",
     )
 
+    synth_target = "synth_modern" if synth_engine == "modern" else "synth"
     synth_res = run_stage(
         "synth",
-        ["make", "-C", "benchmarks", "synth", *make_vars],
+        ["make", "-C", "benchmarks", synth_target, *make_vars],
         cwd=repo_root,
         run_dir=run_dir,
         timeout_s=300.0,
@@ -123,6 +125,7 @@ def run_stage1_config(
         **synth_res.metrics,
         **quant_metrics,
         **analytical.metrics,
+        "synth_engine": synth_engine,
         "sim_wall_time_s": sim_res.wall_time_s,
         "synth_wall_time_s": synth_res.wall_time_s,
     }
@@ -224,6 +227,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--sparsity-mode", choices=("dense", "zero_skip"), default="dense")
     parser.add_argument("--sparsity-ratio", type=float, default=0.0)
     parser.add_argument("--num-tests", type=int, default=8)
+    parser.add_argument("--synth-engine", choices=("legacy", "modern"), default="legacy")
     parser.add_argument("--parent-run-id", type=int, default=None)
     parser.add_argument("--db", default=str(DEFAULT_DB_PATH))
     args = parser.parse_args(argv)
@@ -238,6 +242,7 @@ def main(argv: list[str] | None = None) -> int:
         sparsity_mode=args.sparsity_mode,
         sparsity_ratio=args.sparsity_ratio,
         num_tests=args.num_tests,
+        synth_engine=args.synth_engine,
         repo_root=repo_root,
         db_path=Path(args.db),
         parent_run_id=args.parent_run_id,

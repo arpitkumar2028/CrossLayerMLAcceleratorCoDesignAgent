@@ -30,7 +30,7 @@ TILE_RTL := \
 
 TB_FILE := tb/tb_accel_tile.v
 
-.PHONY: help init-db test vectors sim sim_sram synth sta pnr pnr_sram sweep
+.PHONY: help init-db test vectors sim sim_sram synth synth_modern sta pnr pnr_sram sweep
 
 help:
 	@echo "Standalone Targets (PRECISION=1|4|8, LANES=4|8|16, VEC_LEN=8|16|32, ARCH=0|1|2):"
@@ -39,7 +39,8 @@ help:
 	@echo "  vectors   Generate golden hex vectors with gen_vectors.py"
 	@echo "  sim       Stage-1 bit-exactness check + latency cycles on accel_tile_wb"
 	@echo "  sim_sram  Stage-1 Wishbone B4 + OpenRAM 2-bank macro simulation (read-only PDK model)"
-	@echo "  synth     Stage-1 Yosys synthesis stats against sky130_fd_sc_hd"
+	@echo "  synth        Stage-1 native Yosys synthesis stats against sky130_fd_sc_hd"
+	@echo "  synth_modern Stage-1 modern Yosys synthesis via OpenLane 2 (--to Checker.YosysSynthChecks)"
 	@echo "  pnr       Stage-2 OpenLane 2 signoff run on accel_tile_wb (requires Docker)"
 	@echo "  pnr_sram  Stage-2 OpenLane 2 signoff run on accel_sram_bank_wb (requires Docker)"
 	@echo "  sta       Stage-2 OpenLane 2 OpenSTA post-PnR check (requires Docker)"
@@ -83,6 +84,28 @@ synth:
 		abc -liberty $(LIBERTY); \
 		clean; \
 		tee -o $(RUN_DIR)/yosys_stat.log stat -liberty $(LIBERTY)" > $(RUN_DIR)/yosys_stdout.log 2>&1
+	@cat $(RUN_DIR)/yosys_stat.log
+
+synth_modern:
+	@mkdir -p $(RUN_DIR)
+	PYTHONPATH=.. $(PYTHON) -m tools.gen_openlane_cfg \
+		--repo-root .. \
+		--design accel_tile_wb \
+		--out $(RUN_DIR)/config_synth.json \
+		--precision $(PRECISION) \
+		--lanes $(LANES) \
+		--vec-len $(VEC_LEN) \
+		--arch $(ARCH) \
+		--clock-period $(CLOCK_PERIOD)
+	@if ! docker info >/dev/null 2>&1; then \
+		echo "[ERROR] Docker Desktop is not running. Start Docker Desktop for modern Yosys synthesis."; \
+		exit 3; \
+	fi
+	$(OPENLANE) --docker-no-tty -m $(CURDIR)/..:$(CURDIR)/.. --dockerized --manual-pdk --pdk-root $(PDK_ROOT) --pdk $(PDK) \
+		--to Checker.YosysSynthChecks \
+		--design-dir $(RUN_DIR) --run-tag synth_p$(PRECISION)_l$(LANES)_v$(VEC_LEN)_a$(ARCH) \
+		$(RUN_DIR)/config_synth.json
+	@cp -f $(RUN_DIR)/runs/synth_p$(PRECISION)_l$(LANES)_v$(VEC_LEN)_a$(ARCH)/06-yosys-synthesis/reports/stat.rpt $(RUN_DIR)/yosys_stat.log
 	@cat $(RUN_DIR)/yosys_stat.log
 
 MACRO         ?=
