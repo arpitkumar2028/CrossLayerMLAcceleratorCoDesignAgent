@@ -127,7 +127,8 @@ _HEURISTIC_CANDIDATES: tuple[dict[str, Any], ...] = (
 
 def _post_json(url: str, payload: dict[str, Any], headers: dict[str, str], timeout_s: float = 60.0) -> dict[str, Any]:
     data = json.dumps(payload).encode("utf-8")
-    req = urllib.request.Request(url, data=data, headers={"Content-Type": "application/json", **headers}, method="POST")
+    req_headers = {"Content-Type": "application/json", "User-Agent": "codesign-worker/0.1", **headers}
+    req = urllib.request.Request(url, data=data, headers=req_headers, method="POST")
     try:
         with urllib.request.urlopen(req, timeout=timeout_s) as resp:
             return json.loads(resp.read().decode("utf-8"))
@@ -167,7 +168,7 @@ class LLMClient:
             "random": "uniform-random-v1",
             "single_layer": "tile-only-sweep-v1",
             "ollama": "qwen2.5-coder:3b",
-            "openai_compat": "llama-3.3-70b-versatile",
+            "openai_compat": "openai/gpt-oss-120b",
             "gemini": "gemini-2.5-flash",
         }[provider]
 
