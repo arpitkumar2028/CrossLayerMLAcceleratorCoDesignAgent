@@ -161,9 +161,11 @@ def build_openlane_config(
         if meta.get("maglef"):
             cfg["CELL_MAGLEFS"] = [str(pdk_base / meta["maglef"])]
         # Upstream Sky130 OpenRAM GDS files contain foundry SRAM marker layers
-        # (33/42, 33/43, 22/21, 22/22, 235/0) absent from sky130A.tech, which
-        # cause Magic's reader stderr to trip MAGIC_CAPTURE_ERRORS even when
-        # streamout/LEF succeed. DRC and LVS checks/errors remain 100% enabled.
+        # (33/42, 33/43, 22/21, 22/22, 235/0) absent from sky130A.tech. Streaming
+        # out via KLayout preserves the macro GDS cleanly with a single top cell,
+        # avoiding orphan cells and false DRC explosions from Magic streamout.
+        # DRC and LVS checks/errors remain 100% enabled.
+        cfg["PRIMARY_GDSII_STREAMOUT_TOOL"] = "klayout"
         cfg["MAGIC_CAPTURE_ERRORS"] = False
         cfg["RUN_LVS"] = True
         cfg["RUN_MAGIC_DRC"] = True

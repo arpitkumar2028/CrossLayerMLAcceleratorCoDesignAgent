@@ -29,6 +29,7 @@ def test_openlane_config_macro_channel_guardrail():
     assert len(cfg_ok["MACROS"]["sky130_sram_1kbyte_1rw1r_32x256_8"]["instances"]) == 2
     assert len(cfg_ok["PDN_MACRO_CONNECTIONS"]) == 2
     assert "spice" in cfg_ok["MACROS"]["sky130_sram_1kbyte_1rw1r_32x256_8"]
+    assert cfg_ok["PRIMARY_GDSII_STREAMOUT_TOOL"] == "klayout"
     assert cfg_ok["MAGIC_LEF_WRITE_USE_GDS"] is False
     assert "CELL_MAGLEFS" in cfg_ok
 
