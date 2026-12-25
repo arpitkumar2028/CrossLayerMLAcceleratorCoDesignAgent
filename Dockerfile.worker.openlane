@@ -1,0 +1,78 @@
+# Standalone hardened EDA worker container for Cross-Layer ML-Accelerator Co-Design.
+# Base image pins exact OpenLane 2.3.10 toolchain:
+#   - openlane  2.3.10
+#   - yosys     0.46
+#   - openroad  edf00dff99f6c40d67a30c0e22a8191c5d2ed9d6
+#   - magic     8.3.489
+#   - klayout   0.29.4
+#   - verilator 5.018
+#   - iverilog  12.0
+#   - python    3.11.9
+FROM ghcr.io/efabless/openlane2:2.3.10
+
+LABEL org.opencontainers.image.title="codesign-worker" \
+      org.opencontainers.image.description="Hardened EDA worker (OpenLane 2.3.10 + Yosys 0.46 + OpenROAD + Magic + KLayout + Verilator + Cocotb)"
+
+ENV PYTHONDONTWRITEBYTECODE=1 \
+    PYTHONUNBUFFERED=1 \
+    PIP_NO_CACHE_DIR=1 \
+    PDK_ROOT=/pdk \
+    WORKER_VENV=/opt/codesign-venv \
+    PATH="/opt/codesign-venv/bin:${PATH}"
+
+WORKDIR /app
+
+# Create isolated writable venv layered over Nix's read-only Python 3.11
+RUN python3 -m venv --system-site-packages /opt/codesign-venv \
+ && /opt/codesign-venv/bin/python -m ensurepip --upgrade \
+ && /opt/codesign-venv/bin/python -m pip install --upgrade "pip>=24" "setuptools>=68" wheel
+
+# Install pinned runtime dependencies (including cocotb 2.1.0)
+RUN /opt/codesign-venv/bin/pip install \
+      "cocotb==2.1.0" \
+      "pydantic==2.14.4" \
+      "pytest==9.2.0" \
+      "numpy>=2.0,<2.5" \
+      "scipy==1.15.3" \
+      "pandas==2.3.3" \
+      "matplotlib==3.10.9" \
+      "scikit-learn==1.7.2"
+
+# Copy repository contract & install `codesign-worker` standalone package
+COPY pyproject.toml README.md /app/
+COPY codesign_worker /app/codesign_worker
+COPY tools /app/tools
+COPY policies /app/policies
+COPY memory /app/memory
+COPY agents /app/agents
+COPY benchmarks /app/benchmarks
+COPY tests /app/tests
+
+RUN /opt/codesign-venv/bin/pip install --no-deps /app
+
+# Record exact pinned tool versions for reproducible audit logs
+RUN /opt/codesign-venv/bin/python -c '\
+import json, subprocess; \
+def ver(cmd): \
+    p = subprocess.run(cmd, text=True, capture_output=True); \
+    return (p.stdout or p.stderr).strip().splitlines()[0] if p.returncode == 0 else "error"; \
+info = { \
+    "openlane": __import__("openlane").__version__, \
+    "cocotb": __import__("cocotb").__version__, \
+    "pydantic": __import__("pydantic").__version__, \
+    "yosys": ver(["yosys", "-V"]), \
+    "openroad": ver(["openroad", "-version"]), \
+    "magic": ver(["magic", "--version"]), \
+    "klayout": ver(["klayout", "-v"]), \
+    "verilator": ver(["verilator", "--version"]), \
+    "iverilog": ver(["iverilog", "-V"]), \
+}; \
+open("/etc/codesign-worker-versions.json", "w").write(json.dumps(info, indent=2, sort_keys=True) + "\n"); \
+print(json.dumps(info, indent=2, sort_keys=True))'
+
+# Create read-only PDK mount point and non-privileged work area
+RUN mkdir -p /pdk /work && chmod 555 /pdk
+
+WORKDIR /work
+ENTRYPOINT ["codesign-worker"]
+CMD ["smoke"]

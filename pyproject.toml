@@ -3,9 +3,9 @@ requires = ["setuptools>=68", "wheel"]
 build-backend = "setuptools.build_meta"
 
 [project]
-name = "cross-layer-ml-accel-agent"
+name = "codesign-worker"
 version = "0.1.0"
-description = "Closed-loop agentic co-design framework for ML accelerators (Quantization <-> RTL <-> Macro <-> Physical Design) on SkyWater 130nm."
+description = "Standalone hardened EDA worker library & closed-loop ML-accelerator co-design engine (Quantization <-> RTL <-> Macro <-> Physical Design)."
 readme = "README.md"
 requires-python = ">=3.10"
 dependencies = [
@@ -23,8 +23,11 @@ dev = [
     "pytest>=7.4",
 ]
 
+[project.scripts]
+codesign-worker = "codesign_worker.cli:main"
+
 [tool.setuptools.packages.find]
-include = ["tools*", "policies*", "memory*", "agents*", "benchmarks*"]
+include = ["codesign_worker*", "tools*", "policies*", "memory*", "agents*", "benchmarks*"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
