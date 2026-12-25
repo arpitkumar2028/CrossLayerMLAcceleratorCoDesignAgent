@@ -23,7 +23,7 @@ dev = [
 ]
 
 [tool.setuptools.packages.find]
-include = ["tools*", "policies*", "memory*"]
+include = ["tools*", "policies*", "memory*", "agents*", "benchmarks*"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
