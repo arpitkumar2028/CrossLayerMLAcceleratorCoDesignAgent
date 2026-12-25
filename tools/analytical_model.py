@@ -100,6 +100,8 @@ def estimate_cross_layer(
     sram_pj = (total_mem_bits * _SRAM_PJ_PER_BIT_ACCESS) + (sram_banks * _SRAM_BANK_OVERHEAD_PJ)
     bus_pj = total_bus_beats * _BUS_PJ_PER_BEAT
     total_energy_pj = mac_pj + ff_pj + sram_pj + bus_pj
+    # Dimensional analysis: 1 pJ / 1 ns = 1 mW (average dynamic power at 15 ns clock)
+    est_avg_power_mw = total_energy_pj / max(1e-6, est_total_cycles * 15.0)
 
     # --- Area & routing congestion proxy ---
     logic_area = float(area_um2) if area_um2 is not None else float(total_macs * 40.0 * precision_bits)
@@ -139,6 +141,7 @@ def estimate_cross_layer(
         "est_sram_energy_pj": round(sram_pj, 4),
         "est_bus_energy_pj": round(bus_pj, 4),
         "est_total_energy_pj": round(total_energy_pj, 4),
+        "est_avg_power_mw": round(est_avg_power_mw, 4),
         "est_macro_area_um2": round(total_macro_area, 2),
         "est_die_area_um2": round(est_die_area_with_macros, 2),
         "est_macro_util": round(est_macro_util, 4),

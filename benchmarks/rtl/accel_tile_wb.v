@@ -62,7 +62,7 @@ module accel_tile_wb #(
   wire [7:0] adr = wb_adr_i[7:0];
   wire [LANE_W-1:0] out_lane_idx = out_lane[LANE_W-1:0];
   wire [VEC_W-1:0]  act_idx_s    = act_idx[VEC_W-1:0];
-  wire [WMEM_W-1:0] w_flat_idx   = ({ {(WMEM_W-LANE_W){1'b0}}, w_lane[LANE_W-1:0] } * VEC_LEN)
+  wire [WMEM_W-1:0] w_flat_idx   = ({ {(WMEM_W-LANE_W){1'b0}}, w_lane[LANE_W-1:0] } * VEC_LEN[WMEM_W-1:0])
                                  + { {(WMEM_W-VEC_W){1'b0}}, w_idx[VEC_W-1:0] };
   wire [31:0] out_ext = {{(32-ACC_BITS){out_mem[out_lane_idx][ACC_BITS-1]}}, out_mem[out_lane_idx]};
 
@@ -74,7 +74,7 @@ module accel_tile_wb #(
       wire signed [PROD_BITS-1:0] ser_prod [0:NUM_LANES-1];
       genvar gl;
       for (gl = 0; gl < NUM_LANES; gl = gl + 1) begin : g_lane
-        wire [WMEM_W-1:0] ser_w_idx = (gl * VEC_LEN) + { {(WMEM_W-VEC_W){1'b0}}, step_idx };
+        wire [WMEM_W-1:0] ser_w_idx = (gl[WMEM_W-1:0] * VEC_LEN[WMEM_W-1:0]) + { {(WMEM_W-VEC_W){1'b0}}, step_idx };
         accel_mac_unit #(.PRECISION_BITS(PRECISION_BITS), .PROD_BITS(PROD_BITS)) u_ser (
           .a(act_mem[step_idx]),
           .w(w_mem[ser_w_idx]),
@@ -132,10 +132,10 @@ module accel_tile_wb #(
                   end
                 end
                 8'h10: act_idx <= wb_dat_i[7:0];
-                8'h14: if (act_idx < VEC_LEN) act_mem[act_idx_s] <= wb_dat_i[PRECISION_BITS-1:0];
+                8'h14: if ({24'b0, act_idx} < VEC_LEN) act_mem[act_idx_s] <= wb_dat_i[PRECISION_BITS-1:0];
                 8'h18: w_lane <= wb_dat_i[7:0];
                 8'h1C: w_idx  <= wb_dat_i[7:0];
-                8'h20: if (w_lane < NUM_LANES && w_idx < VEC_LEN) w_mem[w_flat_idx] <= wb_dat_i[PRECISION_BITS-1:0];
+                8'h20: if ({24'b0, w_lane} < NUM_LANES && {24'b0, w_idx} < VEC_LEN) w_mem[w_flat_idx] <= wb_dat_i[PRECISION_BITS-1:0];
                 8'h24: out_lane <= wb_dat_i[7:0];
                 default: ;
               endcase
@@ -147,7 +147,7 @@ module accel_tile_wb #(
                 8'h18:   wb_dat_o <= {24'b0, w_lane};
                 8'h1C:   wb_dat_o <= {24'b0, w_idx};
                 8'h24:   wb_dat_o <= {24'b0, out_lane};
-                8'h28:   wb_dat_o <= (out_lane < NUM_LANES) ? out_ext : 32'd0;
+                8'h28:   wb_dat_o <= ({24'b0, out_lane} < NUM_LANES) ? out_ext : 32'd0;
                 default: wb_dat_o <= 32'd0;
               endcase
             end
@@ -218,10 +218,10 @@ module accel_tile_wb #(
                   end
                 end
                 8'h10: act_idx <= wb_dat_i[7:0];
-                8'h14: if (act_idx < VEC_LEN) act_mem[act_idx_s] <= wb_dat_i[PRECISION_BITS-1:0];
+                8'h14: if ({24'b0, act_idx} < VEC_LEN) act_mem[act_idx_s] <= wb_dat_i[PRECISION_BITS-1:0];
                 8'h18: w_lane <= wb_dat_i[7:0];
                 8'h1C: w_idx  <= wb_dat_i[7:0];
-                8'h20: if (w_lane < NUM_LANES && w_idx < VEC_LEN) w_mem[w_flat_idx] <= wb_dat_i[PRECISION_BITS-1:0];
+                8'h20: if ({24'b0, w_lane} < NUM_LANES && {24'b0, w_idx} < VEC_LEN) w_mem[w_flat_idx] <= wb_dat_i[PRECISION_BITS-1:0];
                 8'h24: out_lane <= wb_dat_i[7:0];
                 default: ;
               endcase
@@ -233,7 +233,7 @@ module accel_tile_wb #(
                 8'h18:   wb_dat_o <= {24'b0, w_lane};
                 8'h1C:   wb_dat_o <= {24'b0, w_idx};
                 8'h24:   wb_dat_o <= {24'b0, out_lane};
-                8'h28:   wb_dat_o <= (out_lane < NUM_LANES) ? out_ext : 32'd0;
+                8'h28:   wb_dat_o <= ({24'b0, out_lane} < NUM_LANES) ? out_ext : 32'd0;
                 default: wb_dat_o <= 32'd0;
               endcase
             end
@@ -318,10 +318,10 @@ module accel_tile_wb #(
                   end
                 end
                 8'h10: act_idx <= wb_dat_i[7:0];
-                8'h14: if (act_idx < VEC_LEN) act_mem[act_idx_s] <= wb_dat_i[PRECISION_BITS-1:0];
+                8'h14: if ({24'b0, act_idx} < VEC_LEN) act_mem[act_idx_s] <= wb_dat_i[PRECISION_BITS-1:0];
                 8'h18: w_lane <= wb_dat_i[7:0];
                 8'h1C: w_idx  <= wb_dat_i[7:0];
-                8'h20: if (w_lane < NUM_LANES && w_idx < VEC_LEN) w_mem[w_flat_idx] <= wb_dat_i[PRECISION_BITS-1:0];
+                8'h20: if ({24'b0, w_lane} < NUM_LANES && {24'b0, w_idx} < VEC_LEN) w_mem[w_flat_idx] <= wb_dat_i[PRECISION_BITS-1:0];
                 8'h24: out_lane <= wb_dat_i[7:0];
                 default: ;
               endcase
@@ -333,7 +333,7 @@ module accel_tile_wb #(
                 8'h18:   wb_dat_o <= {24'b0, w_lane};
                 8'h1C:   wb_dat_o <= {24'b0, w_idx};
                 8'h24:   wb_dat_o <= {24'b0, out_lane};
-                8'h28:   wb_dat_o <= (out_lane < NUM_LANES) ? out_ext : 32'd0;
+                8'h28:   wb_dat_o <= ({24'b0, out_lane} < NUM_LANES) ? out_ext : 32'd0;
                 default: wb_dat_o <= 32'd0;
               endcase
             end
